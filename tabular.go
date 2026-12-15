@@ -17,8 +17,9 @@ type Record struct {
 	// Fields contains the field values in column order. Missing fields read as empty strings here.
 	Fields []string
 	// Header contains the optional column names in column order.
-	Header  []string
-	missing []bool
+	Header        []string
+	missing       []bool
+	columnIndices []int
 }
 
 // Field returns the named value and whether it is present.
@@ -67,11 +68,27 @@ func (r Record) Map() map[string]string {
 	return out
 }
 
+// ColumnKey returns the League CSV record key for a field in display order.
+// For example, an unnamed fragment starting at column 2 has key "1".
+func (r Record) ColumnKey(index int) (string, bool) {
+	if index < 0 || index >= r.width() {
+		return "", false
+	}
+	return r.nameAt(index), true
+}
+
+func (r Record) columnIndex(i int) int {
+	if i >= 0 && i < len(r.columnIndices) {
+		return r.columnIndices[i]
+	}
+	return i
+}
+
 func (r Record) nameAt(i int) string {
 	if i < len(r.Header) {
 		return r.Header[i]
 	}
-	return strconv.Itoa(i)
+	return strconv.Itoa(r.columnIndex(i))
 }
 
 func (r Record) width() int {
@@ -83,6 +100,7 @@ func (r Record) width() int {
 
 func (r Record) clone() Record {
 	r.Fields, r.Header, r.missing = slices.Clone(r.Fields), slices.Clone(r.Header), slices.Clone(r.missing)
+	r.columnIndices = slices.Clone(r.columnIndices)
 	return r
 }
 
@@ -229,6 +247,10 @@ func accountRecord(remaining *int64, row Record) error {
 		return limitError("buffered records")
 	}
 	*remaining -= int64(len(row.Header)) * 16
+	if int64(len(row.columnIndices)) > *remaining/8 {
+		return limitError("buffered records")
+	}
+	*remaining -= int64(len(row.columnIndices)) * 8
 	return nil
 }
 
@@ -388,7 +410,7 @@ func (t tableOps) Exists(fn Predicate) (bool, error) {
 	return !all && err == nil, err
 }
 
-// ChunkBy implements League CSV chunkBy.
+// ChunkBy implements League CSV chunkBy. Offsets restart at 0 in each chunk.
 func (t tableOps) ChunkBy(size int) iter.Seq2[[]Record, error] {
 	return func(yield func([]Record, error) bool) {
 		if size < 1 {
@@ -406,6 +428,7 @@ func (t tableOps) ChunkBy(size int) iter.Seq2[[]Record, error] {
 				yield(nil, err)
 				return
 			}
+			row.Offset = len(chunk)
 			chunk = append(chunk, row)
 			if len(chunk) == size {
 				if !yield(chunk, nil) {

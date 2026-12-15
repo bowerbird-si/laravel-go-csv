@@ -111,7 +111,7 @@ func TestConverterResponses(t *testing.T) {
 	const rows = "name\nTea & cake\n"
 	const xmlCompact = xml.Header + "<csv><row><cell>Tea &amp; cake</cell></row></csv>\n"
 	const xmlIndented = xml.Header + "<csv>\n  <row>\n    <cell>Tea &amp; cake</cell>\n  </row>\n</csv>\n"
-	const html = "<table><thead><tr><th>&lt;Name&gt;</th></tr></thead><tfoot><tr><th>End</th></tr></tfoot>" +
+	const html = "<table><thead><tr><th scope=\"col\">&lt;Name&gt;</th></tr></thead><tfoot><tr><th scope=\"col\">End</th></tr></tfoot>" +
 		"<tbody><tr><td>Tea &amp; cake</td></tr></tbody></table>"
 	cases := []struct {
 		path, contentType, disposition, body string
@@ -244,7 +244,7 @@ func TestPackageRegistration(t *testing.T) {
 	retained.Delimiter = ":"
 	assertResponse(t, custom.Get("/").AssertOK(), "text/csv", "", "'Tea';'''=1+1'\n")
 	defaults := newApp(t, route)
-	assertResponse(t, defaults.Get("/").AssertOK(), "text/csv", "", "Tea,=1+1\n")
+	assertResponse(t, defaults.Get("/").AssertOK(), "text/csv", "", "Tea,'=1+1\n")
 	if got := laravelcsv.ConfigFrom(nil); got != laravelcsv.DefaultConfig() {
 		t.Errorf("ConfigFrom(nil) = %+v, want default config", got)
 	}
@@ -383,4 +383,24 @@ func TestStreamRunsAfterHandlerReturns(t *testing.T) {
 		})
 	})
 	assertResponse(t, client.Get("/").AssertOK(), "text/csv", "", "Tea,cake\n")
+}
+
+func TestStreamDownloadFormulaEscaping(t *testing.T) {
+	stream := func(options ...laravelcsv.StreamOption) web.Handler {
+		return func(r *web.Request) *web.Response {
+			return respond(laravelcsv.From(r).StreamDownload("", func(w *csv.Writer) error {
+				_, err := w.InsertAll([][]string{{"Tea", " =1+1"}, {"safe", " leading text"}})
+				return err
+			}, options...))
+		}
+	}
+	client := newApp(t, func(route *routing.Router) {
+		route.Get("/spreadsheet", stream())
+		route.Get("/raw", stream(laravelcsv.WithoutEscapeFormula()))
+		route.Get("/league", stream(laravelcsv.WithEscapeFormula(csv.EscapeFormula{})))
+	})
+	assertResponse(t, client.Get("/spreadsheet").AssertOK(), "text/csv", "", "Tea,\"' =1+1\"\nsafe,\" leading text\"\n")
+	for _, path := range []string{"/raw", "/league"} {
+		assertResponse(t, client.Get(path).AssertOK(), "text/csv", "", "Tea,\" =1+1\"\nsafe,\" leading text\"\n")
+	}
 }

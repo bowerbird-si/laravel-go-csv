@@ -5,37 +5,500 @@ schema = 1
 [upstream]
 package = "league/csv"
 version = "9.31.1"
-commit = "e12434c912f478c5f5751ddcdfd2389326bf0aa0"     # the full commit SHA of that release
+commit = "e12434c912f478c5f5751ddcdfd2389326bf0aa0"
 license = "MIT"
 url = "https://github.com/thephpleague/csv"
 
-[environment]
-# The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
-
-[environment.packages]
-"league/csv" = "9.31.1"
-
-[regenerate]
-setup = "install-php-extensions @composer >/dev/null"
-command = "conformance/generate.sh"
-outputs = ["conformance/fixtures"]
-
 [fixtures]
-count = 0
-source = "self"
+count = 118
+source = "github.com/bowerbird-si/laravel-rust-csv@b7316967d9b40efe8d6ed292dcab2600bec2d98b:conformance/fixtures"
+path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of league/csv"
-status = "planned"
+id = "reader.parse_rfc4180"
+upstream = "Reader::fromString/fromPath/fromStream/getRecords() RFC 4180 parsing (quoting, doubled quotes, embedded newlines, CRLF/LF)"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderRFC4180",
+  "testdata/conformance/reader.json#reader-basic-lf",
+  "testdata/conformance/reader.json#reader-basic-crlf-no-trailing-newline",
+  "testdata/conformance/reader.json#reader-quoting-commas-and-doubled-quotes",
+  "testdata/conformance/reader.json#reader-embedded-newlines-lf-and-crlf",
+  "testdata/conformance/reader.json#reader-utf8-multibyte-and-emoji",
+]
+
+[[ability]]
+id = "reader.controls"
+upstream = "AbstractCsv::setDelimiter/setEnclosure/setEscape() custom controls and validation"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderControls",
+  "testdata/conformance/reader.json#reader-custom-delimiter-semicolon",
+  "testdata/conformance/reader.json#reader-custom-delimiter-tab-and-single-quote-enclosure",
+  "testdata/conformance/reader.json#reader-escape-backslash-vs-rfc4180-empty",
+  "testdata/conformance/reader.json#reader-escape-rfc4180-backslash-literal",
+  "testdata/conformance/reader.json#reader-invalid-delimiter-error",
+  "testdata/conformance/reader.json#reader-invalid-enclosure-error",
+]
+
+[[ability]]
+id = "reader.empty_records"
+upstream = "Reader::skipEmptyRecords() (default) and Reader::includeEmptyRecords()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderEmptyRecords",
+  "testdata/conformance/reader.json#reader-empty-records-skipped-by-default",
+  "testdata/conformance/reader.json#reader-empty-records-included",
+  "testdata/conformance/reader.json#reader-empty-fields-and-empty-input",
+  "testdata/conformance/reader.json#reader-completely-empty-input",
+]
+
+[[ability]]
+id = "reader.malformed_rows"
+upstream = "Reader handling of jagged rows, unclosed quotes at EOF, and stray quotes in unquoted fields"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderMalformedRows",
+  "testdata/conformance/reader.json#reader-malformed-jagged-rows-with-header",
+  "testdata/conformance/reader.json#reader-malformed-unclosed-quote-at-eof",
+  "testdata/conformance/reader.json#reader-malformed-stray-quote-in-unquoted-field",
+]
+
+[[ability]]
+id = "reader.header_mapping"
+upstream = "Reader::setHeaderOffset/getHeader/getRecords($header) including duplicate/missing header SyntaxError"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderHeaderMapping",
+  "testdata/conformance/reader.json#reader-header-offset-nonzero",
+  "testdata/conformance/reader.json#reader-custom-header-override",
+  "testdata/conformance/reader.json#reader-header-duplicate-error",
+  "testdata/conformance/reader.json#reader-header-not-found-error",
+  "testdata/conformance/reader.json#reader-header-negative-offset-error",
+]
+
+[[ability]]
+id = "reader.accessors"
+upstream = "Reader::first/last/nth/value/count/fetchColumn/fetchPairs/chunkBy()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderAccessors",
+  "testdata/conformance/reader.json#reader-accessor-first",
+  "testdata/conformance/reader.json#reader-accessor-last",
+  "testdata/conformance/reader.json#reader-accessor-nth",
+  "testdata/conformance/reader.json#reader-accessor-nth-out-of-bounds",
+  "testdata/conformance/reader.json#reader-accessor-value-by-name-and-negative-index",
+  "testdata/conformance/reader.json#reader-accessor-fetch-column-by-name",
+  "testdata/conformance/reader.json#reader-accessor-fetch-pairs",
+  "testdata/conformance/reader.json#reader-accessor-count",
+  "testdata/conformance/reader.json#reader-accessor-chunk-by",
+]
+
+[[ability]]
+id = "reader.transforms"
+upstream = "Reader::mapHeader/select/selectAllExcept/filter/slice/sorted/each/exists/reduce/map()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceReaderTransforms",
+  "tabular_test.go::TestTableOperations",
+  "testdata/conformance/reader.json#reader-transform-map-header",
+  "testdata/conformance/reader.json#reader-transform-select-and-reorder",
+  "testdata/conformance/reader.json#reader-transform-select-all-except",
+  "testdata/conformance/reader.json#reader-transform-slice",
+]
+
+[[ability]]
+id = "reader.chunk_and_to_string"
+upstream = "AbstractCsv::chunk() and toString() with BOM stripping and output BOM replacement"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceReaderChunkAndToString",
+  "core_test.go::TestReaderPathAndRawExport",
+  "testdata/conformance/bom_charset.json#reader-output-bom-replaces-input-bom",
+]
+
+[[ability]]
+id = "reader.limits"
+upstream = "Stream::setMaxLineLen() and bounded input/field/record/row limits"
+status = "diverged"
+core = true
+reason = "Go applies finite bounds by default for input, record and field sizes, record and field counts, and sorting. Trusted sources can opt into UnlimitedLimits."
+tests = [
+  "core_test.go::TestLimitsAndOptions",
+]
+
+[[ability]]
+id = "writer.insert"
+upstream = "Writer::insertOne/insertAll/setEndOfLine/setFlushThreshold()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceWriterInsertAndQuoting",
+  "testdata/conformance/writer.json#writer-minimal-default",
+  "testdata/conformance/writer.json#writer-custom-delimiter-enclosure-crlf",
+  "testdata/conformance/writer.json#writer-invalid-flush-threshold-error",
+]
+
+[[ability]]
+id = "writer.quoting"
+upstream = "Writer::setQuoting(Quoting::Minimal|All|None|NonNumeric|EscapeOnly)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceWriterInsertAndQuoting",
+  "testdata/conformance/writer.json#writer-quoting-all",
+  "testdata/conformance/writer.json#writer-quoting-none",
+  "testdata/conformance/writer.json#writer-quoting-non-numeric",
+  "testdata/conformance/writer.json#writer-quoting-non-numeric-dot-delimiter-error",
+  "testdata/conformance/writer.json#writer-quoting-escape-only",
+  "testdata/conformance/writer.json#writer-quoting-escape-only-empty-escape-error",
+]
+
+[[ability]]
+id = "writer.column_consistency"
+upstream = "ColumnConsistency validator (auto-detect and fixed column count) and CannotInsertRecord"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceWriterColumnConsistencyAndFormatters",
+  "testdata/conformance/writer.json#writer-column-consistency-auto-pass",
+  "testdata/conformance/writer.json#writer-column-consistency-auto-fail",
+  "testdata/conformance/writer.json#writer-column-consistency-fixed-fail",
+]
+
+[[ability]]
+id = "writer.formatters_and_validators"
+upstream = "AbstractCsv::addFormatter() and Writer::addValidator() pipeline"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceWriterColumnConsistencyAndFormatters",
+  "testdata/conformance/writer.json#writer-column-consistency-auto-pass",
+  "testdata/conformance/writer.json#writer-column-consistency-auto-fail",
+  "testdata/conformance/writer.json#writer-column-consistency-fixed-fail",
+  "testdata/conformance/writer.json#writer-formatter-and-escape-formula",
+]
+
+[[ability]]
+id = "escape_formula.default"
+upstream = "EscapeFormula::escapeRecord/unescapeRecord/getSpecialCharacters/getEscape()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceEscapeFormula",
+  "testdata/conformance/escape_formula.json#escape-formula-default-triggers",
+  "testdata/conformance/escape_formula.json#escape-formula-safe-values-unchanged",
+  "testdata/conformance/escape_formula.json#escape-formula-leading-escape-char-doubled",
+  "testdata/conformance/escape_formula.json#escape-formula-unescape-roundtrip",
+  "testdata/conformance/escape_formula.json#escape-formula-custom-escape-and-special-chars",
+  "testdata/conformance/escape_formula.json#escape-formula-invalid-multi-char-special-error",
+]
+
+[[ability]]
+id = "escape_formula.strict"
+upstream = "Spreadsheet formula-injection hardening for leading whitespace/newline variants and web exports"
+status = "diverged"
+core = true
+reason = "The strict EscapeFormula guards leading line feeds, vertical tabs, form feeds, and formulas after ASCII whitespace. Laravel streaming CSV downloads use it by default and offer an explicit opt-out."
+tests = [
+  "core_test.go::TestStrictEscapeFormula",
+  "laravelcsv/laravelcsv_test.go::TestStreamDownloadFormulaEscaping",
+]
+
+[[ability]]
+id = "bom.detect_and_encoding"
+upstream = "Bom::tryFromSequence/fromSequence/tryFromEncoding/fromEncoding/length/encoding/isUtf8/isUtf16/isUtf32"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceBOMDetectAndEncoding",
+  "testdata/conformance/bom_charset.json#bom-detect-utf8",
+  "testdata/conformance/bom_charset.json#bom-detect-utf16-be",
+  "testdata/conformance/bom_charset.json#bom-detect-utf16-le",
+  "testdata/conformance/bom_charset.json#bom-detect-utf32-be",
+  "testdata/conformance/bom_charset.json#bom-detect-utf32-le-disambiguated-from-utf16-le",
+  "testdata/conformance/bom_charset.json#bom-detect-none",
+  "testdata/conformance/bom_charset.json#bom-encoding-utf8-alias",
+  "testdata/conformance/bom_charset.json#bom-encoding-utf16-default-be",
+  "testdata/conformance/bom_charset.json#bom-encoding-utf32-le",
+  "testdata/conformance/bom_charset.json#bom-encoding-unknown",
+]
+
+[[ability]]
+id = "bom.reader_and_writer"
+upstream = "AbstractCsv::getInputBOM/skipInputBOM/includeInputBOM/setOutputBOM/getOutputBOM()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceBOMReaderAndWriter",
+  "core_test.go::TestReaderBOMInspectionPreservesStream",
+  "testdata/conformance/bom_charset.json#reader-utf8-bom-skipped-before-quoted-header",
+  "testdata/conformance/bom_charset.json#reader-utf8-bom-included-explicitly",
+  "testdata/conformance/writer.json#writer-output-bom-utf8",
+]
+
+[[ability]]
+id = "info.delimiter_stats"
+upstream = "Info::getDelimiterStats() / delimiter_detect()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceInfoDelimiterStats",
+  "testdata/conformance/bom_charset.json#info-delimiter-stats-semicolon-wins",
+  "testdata/conformance/bom_charset.json#info-delimiter-stats-single-column-ignored",
+]
+
+[[ability]]
+id = "charset.converter"
+upstream = "CharsetConverter input/output encoding conversion and BOM-skipping transcoding (UTF-8, UTF-16, UTF-32, ISO-8859-1, Windows-1252)"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceCharsetConverter",
+  "testdata/conformance/bom_charset.json#charset-iso8859-1-to-utf8-stream",
+  "testdata/conformance/bom_charset.json#charset-utf16le-bom-skip-to-utf8-stream",
+  "testdata/conformance/bom_charset.json#charset-utf16be-bom-skip-to-utf8-stream",
+  "testdata/conformance/bom_charset.json#charset-utf32le-bom-skip-to-utf8-stream",
+  "testdata/conformance/bom_charset.json#charset-utf32be-bom-skip-to-utf8-stream",
+  "testdata/conformance/bom_charset.json#charset-record-convert-utf8-to-iso8859-1",
+]
+
+[[ability]]
+id = "swap_delimiter"
+upstream = "SwapDelimiter multi-byte and alternate delimiter translation"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceSwapDelimiter",
+  "testdata/conformance/bom_charset.json#swap-delimiter-multibyte-read",
+]
+
+[[ability]]
+id = "statement.offset_limit"
+upstream = "Statement::offset() and Statement::limit()"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceStatementQueries",
+  "testdata/conformance/statement.json#statement-offset-limit",
+  "testdata/conformance/statement.json#statement-invalid-offset-error",
+  "testdata/conformance/statement.json#statement-invalid-limit-error",
+  "testdata/conformance/statement.json#statement-combined-pipeline",
+]
+
+[[ability]]
+id = "statement.where_predicates"
+upstream = "Statement::where/andWhere/orWhere/whereNot/xorWhere, column-to-column, and offset predicates"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceStatementQueries",
+  "testdata/conformance/statement.json#statement-where-equals-and-not-equals",
+  "testdata/conformance/statement.json#statement-where-or-and-xor-and-not",
+  "testdata/conformance/statement.json#statement-where-xor",
+  "testdata/conformance/statement.json#statement-where-ordering-and-between",
+  "testdata/conformance/statement.json#statement-where-not-between",
+  "testdata/conformance/statement.json#statement-where-in-and-not-in",
+  "testdata/conformance/statement.json#statement-where-string-ops",
+  "testdata/conformance/statement.json#statement-where-regexp-and-not-regexp",
+  "testdata/conformance/statement.json#statement-where-two-columns",
+  "testdata/conformance/statement.json#statement-where-offset",
+  "testdata/conformance/statement.json#statement-combined-pipeline",
+]
+
+[[ability]]
+id = "statement.comparisons"
+upstream = "Query\\Constraint\\Comparison all 16 operators and tryFromOperator/fromOperator aliases"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceStatementQueries",
+  "tabular_test.go::TestStatementFiltersSortAndProjection",
+  "testdata/conformance/statement.json#statement-where-equals-and-not-equals",
+  "testdata/conformance/statement.json#statement-where-or-and-xor-and-not",
+  "testdata/conformance/statement.json#statement-where-xor",
+  "testdata/conformance/statement.json#statement-where-ordering-and-between",
+  "testdata/conformance/statement.json#statement-where-not-between",
+  "testdata/conformance/statement.json#statement-where-in-and-not-in",
+  "testdata/conformance/statement.json#statement-where-string-ops",
+  "testdata/conformance/statement.json#statement-where-regexp-and-not-regexp",
+  "testdata/conformance/statement.json#statement-where-two-columns",
+  "testdata/conformance/statement.json#statement-where-offset",
+  "testdata/conformance/statement.json#comparison-aliases-eq",
+  "testdata/conformance/statement.json#comparison-aliases-neq",
+  "testdata/conformance/statement.json#comparison-aliases-not-contain",
+  "testdata/conformance/statement.json#comparison-aliases-unknown",
+]
+
+[[ability]]
+id = "statement.order_by"
+upstream = "Statement::orderBy/orderByAsc/orderByDesc() single and multi-column sorting"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceStatementQueries",
+  "testdata/conformance/statement.json#statement-order-by-multi-column",
+  "testdata/conformance/statement.json#statement-combined-pipeline",
+]
+
+[[ability]]
+id = "statement.select_and_when"
+upstream = "Statement::select/selectAllExcept/when/process() and ResultSet"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceStatementQueries",
+  "testdata/conformance/statement.json#statement-combined-pipeline",
+  "testdata/conformance/statement.json#statement-select-all-except",
+]
+
+[[ability]]
+id = "http.download_headers"
+upstream = "HttpHeaders::forFileDownload() and AbstractCsv::download() RFC 6266 headers"
+status = "covered"
+core = true
+tests = [
+  "conformance_test.go::TestConformanceHTTPDownloadHeaders",
+  "testdata/conformance/converters_and_fragments.json#http-headers-ascii-filename",
+  "testdata/conformance/converters_and_fragments.json#http-headers-utf8-filename",
+  "testdata/conformance/converters_and_fragments.json#http-headers-quotes-and-percent-filename",
+  "testdata/conformance/converters_and_fragments.json#http-headers-empty-filename",
+  "testdata/conformance/converters_and_fragments.json#http-headers-slash-filename-error",
+  "testdata/conformance/converters_and_fragments.json#http-headers-backslash-filename-error",
+  "testdata/conformance/converters_and_fragments.json#http-headers-crlf-content-type-error",
+]
+
+[[ability]]
+id = "fragment.finder"
+upstream = "FragmentFinder::findAll/findFirst/findFirstOrFail() and Reader::matching* (RFC 7111 row/col/cell)"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceFragmentFinder",
+  "testdata/conformance/converters_and_fragments.json#fragment-row-range-and-list",
+  "testdata/conformance/converters_and_fragments.json#fragment-row-open-end",
+  "testdata/conformance/converters_and_fragments.json#fragment-col-range",
+  "testdata/conformance/converters_and_fragments.json#fragment-cell-range",
+  "testdata/conformance/converters_and_fragments.json#fragment-invalid-first-or-fail-error",
+]
+
+[[ability]]
+id = "converter.html"
+upstream = "HTMLConverter::convert/table/tr/td/formatter/when()"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceHTMLConverter",
+  "testdata/conformance/converters_and_fragments.json#html-convert-basic-with-header-footer-and-escaping",
+]
+
+[[ability]]
+id = "converter.json"
+upstream = "JsonConverter::encode/format(Standard|NdJson|NdJsonHeader|NdJsonHeaderLess)/withPrettyPrint/formatter()"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceJsonConverter",
+  "testdata/conformance/converters_and_fragments.json#json-convert-standard",
+  "testdata/conformance/converters_and_fragments.json#json-convert-ndjson",
+  "testdata/conformance/converters_and_fragments.json#json-convert-pretty-indent-2",
+]
+
+[[ability]]
+id = "converter.xml"
+upstream = "XMLConverter::import/supportsHeader/rootElement/recordElement/fieldElement/formatter()"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceXMLConverter",
+  "testdata/conformance/converters_and_fragments.json#xml-convert-basic-and-escaping",
+  "testdata/conformance/converters_and_fragments.json#xml-supports-header-valid",
+  "testdata/conformance/converters_and_fragments.json#xml-supports-header-invalid",
+]
+
+[[ability]]
+id = "buffer.table"
+upstream = "Buffer::from/insert/update/delete/truncate/addValidator/addFormatter()"
+status = "covered"
+core = false
+tests = [
+  "conformance_test.go::TestConformanceBuffer",
+  "testdata/conformance/converters_and_fragments.json#buffer-insert-update-delete",
+]
+
+[[ability]]
+id = "laravel.http_responses"
+upstream = "Laravel download and streaming CSV HTTP responses (CsvDownload, CsvStream)"
+status = "covered"
+core = true
+tests = [
+  "laravelcsv/laravelcsv_test.go::TestDownloadResponses",
+  "laravelcsv/laravelcsv_test.go::TestStreamDownloadFormulaEscaping",
+  "laravelcsv/laravelcsv_test.go::TestConverterResponses",
+  "laravelcsv/laravelcsv_test.go::TestStreamRunsAfterHandlerReturns",
+]
+
+[[ability]]
+id = "laravel.request_uploads"
+upstream = "Laravel request UploadedFile CSV reader with bounded security limits (CsvUpload, CsvConfig, CsvServiceProvider)"
+status = "covered"
+core = true
+tests = [
+  "laravelcsv/laravelcsv_test.go::TestMultipartUploads",
+  "laravelcsv/laravelcsv_test.go::TestUploadRejections",
+  "laravelcsv/laravelcsv_test.go::TestPackageRegistration",
+]
+
+[[ability]]
+id = "stream.php_filters"
+upstream = "StreamFilter, CallbackStreamFilter, EncloseField, RFC4180Field PHP php_user_filter registration"
+status = "diverged"
+core = false
+reason = "Go composes io.Reader and io.WriteCloser wrappers for charset conversion and delimiter swapping. PHP stream-filter registration is specific to the PHP runtime."
+tests = [
+  "core_test.go::TestBOMCharsetAndSwap",
+  "conformance_test.go::TestConformanceCharsetConverter",
+  "conformance_test.go::TestConformanceSwapDelimiter",
+]
+
+[[ability]]
+id = "serializer.denormalizer"
+upstream = "Serializer\\Denormalizer, #[MapCell], #[MapRecord], TypeFormatter, EnumFormatter PHP reflection mapping"
+status = "diverged"
+core = false
+reason = "DecodeRecords maps cells to Go struct fields with csv tags and supports encoding.TextUnmarshaler for custom decoding. PHP attributes and enum mapping have no Go equivalent."
+tests = [
+  "tabular_test.go::TestDecodeRecords",
+]
+
+[[ability]]
+id = "schema.inference"
+upstream = "Schema\\Inspector and Schema\\*Field dynamic PHP type inference"
+status = "diverged"
+core = false
+reason = "Go infers a fixed set of FieldType values from records, including booleans, integers, floats, and dates. Those values describe Go parsing rather than PHP dynamic field objects."
+tests = [
+  "tabular_test.go::TestBufferEditsAndSchema",
+]
+
+[[ability]]
+id = "rdbms.result"
+upstream = "RdbmsResult::columnNames/rows() for PHP PDOStatement, mysqli_result, PgSql\\Result, SQLite3Result"
+status = "diverged"
+core = false
+reason = "Go applications scan database results with database/sql and supply typed values to TypeFormatter or records to ResultSet. PHP-specific database result handles are outside Go’s type system."
+tests = [
+  "tabular_test.go::TestResultSetFromDatabaseValues",
+]

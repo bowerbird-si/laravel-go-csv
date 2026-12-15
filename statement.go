@@ -344,7 +344,13 @@ func (s Statement) projection(header []string) ([]string, func(Record) Record, e
 			chosen = positions(row.width())
 		}
 		projected := Record{Offset: row.Offset, Header: names, Fields: make([]string, len(chosen))}
+		if len(header) == 0 {
+			projected.columnIndices = make([]int, len(chosen))
+		}
 		for slot, index := range chosen {
+			if projected.columnIndices != nil {
+				projected.columnIndices[slot] = row.columnIndex(index)
+			}
 			if index >= 0 {
 				if value, ok := row.FieldAt(index); ok {
 					projected.Fields[slot] = value
@@ -362,8 +368,14 @@ func (s Statement) projection(header []string) ([]string, func(Record) Record, e
 
 // Process implements League CSV Statement::process.
 func (s Statement) Process(data TabularData, header ...string) (*ResultSet, error) {
-	if data == nil || s.offset < 0 || s.limited && s.limit < 0 {
-		return nil, invalid("invalid statement source or slice")
+	if data == nil {
+		return nil, invalid("nil statement source")
+	}
+	if s.offset < 0 {
+		return nil, invalid("statement offset must be nonnegative")
+	}
+	if s.limited && s.limit < 0 {
+		return nil, invalid("statement limit must be at least -1")
 	}
 	if len(header) == 0 {
 		var err error

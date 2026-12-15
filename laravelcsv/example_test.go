@@ -12,7 +12,6 @@ func ExampleNew() {
 	options := laravel.Options{
 		Packages: []laravel.Package{
 			laravelcsv.New(func(cfg *laravelcsv.Config) {
-				cfg.EscapeFormulas = true
 				cfg.Limits.MaxInputBytes = 8 << 20
 			}),
 		},
@@ -38,13 +37,27 @@ func ExampleDownload() {
 func ExampleStreamDownload() {
 	handler := func(r *web.Request) *web.Response {
 		response, err := laravelcsv.From(r).StreamDownload("prices.csv", func(w *csv.Writer) error {
-			for _, row := range [][]string{{"name", "price"}, {"Tea", "2"}} {
+			for _, row := range [][]string{{"name", "price"}, {"Tea", " =1+1"}} {
 				if _, err := w.InsertOne(row); err != nil {
 					return err
 				}
 			}
 			return nil
-		}, laravelcsv.WithOutputBOM(csv.BOMUTF8), laravelcsv.WithEscapeFormula(csv.EscapeFormula{}))
+		}, laravelcsv.WithOutputBOM(csv.BOMUTF8))
+		if err != nil {
+			return web.Fail(err)
+		}
+		return response
+	}
+	_ = handler // Register on a Laravel router.
+}
+
+func ExampleWithoutEscapeFormula() {
+	handler := func(r *web.Request) *web.Response {
+		response, err := laravelcsv.From(r).StreamDownload("raw.csv", func(w *csv.Writer) error {
+			_, err := w.InsertOne([]string{"Tea", " =1+1"})
+			return err
+		}, laravelcsv.WithoutEscapeFormula())
 		if err != nil {
 			return web.Fail(err)
 		}

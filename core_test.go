@@ -392,3 +392,68 @@ func TestStreamPropagatesReadErrors(t *testing.T) {
 		t.Fatalf("raw read did not preserve source error: %d %q %v", n, out.String(), err)
 	}
 }
+
+func TestStrictEscapeFormula(t *testing.T) {
+	formulas, err := StrictEscapeFormula("|")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{
+		" =CMD|' /C calc'!A0", "  +1+1", "\n=1+1", "\ttext", "\rtext",
+		"\ntext", "\vtext", "\ftext", " \t\r\n\v\f@SUM(1+1)", "  |pipe", "'normal",
+	} {
+		escaped := formulas.EscapeField(field)
+		if escaped != "'"+field || formulas.UnescapeField(escaped) != field {
+			t.Errorf("field %q escaped to %q and unescaped to %q", field, escaped, formulas.UnescapeField(escaped))
+		}
+	}
+	for _, field := range []string{"", "hello", " leading text", "   ", " 'normal"} {
+		if got := formulas.EscapeField(field); got != field || formulas.UnescapeField(got) != field {
+			t.Errorf("safe field %q changed to %q", field, got)
+		}
+	}
+	for _, trigger := range []string{"", "||", "é", "'"} {
+		if _, err := StrictEscapeFormula(trigger); !errors.Is(err, ErrInvalidArgument) {
+			t.Errorf("strict trigger %q: got %v, want ErrInvalidArgument", trigger, err)
+		}
+	}
+}
+
+func TestReaderBOMInspectionPreservesStream(t *testing.T) {
+	for _, include := range []bool{false, true} {
+		r, err := NewStreamReader(strings.NewReader(string(BOMUTF8) + "a,b\n1,2\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if include {
+			r.IncludeInputBOM()
+		}
+		if bom, err := r.InputBOM(); err != nil || bom != BOMUTF8 {
+			t.Fatalf("included %v: initial BOM = %q, %v", include, bom, err)
+		}
+		if err := r.SetHeaderOffset(0); err != nil {
+			t.Fatal(err)
+		}
+		header, err := r.Header()
+		first := "a"
+		if include {
+			first = string(BOMUTF8) + first
+		}
+		if err != nil || !slices.Equal(header, []string{first, "b"}) {
+			t.Fatalf("included %v: header = %q, %v", include, header, err)
+		}
+		if rows := rowsOf(t, r); len(rows) != 1 || !slices.Equal(rows[0].Fields, []string{"1", "2"}) {
+			t.Fatalf("included %v: records = %#v", include, rows)
+		}
+		if bom, err := r.InputBOM(); err != nil || bom != BOMUTF8 {
+			t.Fatalf("included %v: final BOM = %q, %v", include, bom, err)
+		}
+	}
+	r := mustReader(t, "a,b\n1,2\n", WithHeaderOffset(0))
+	if err := r.ClearHeaderOffset(); err != nil {
+		t.Fatal(err)
+	}
+	if rows := rowsOf(t, r); len(rows) != 2 || len(rows[0].Header) != 0 {
+		t.Fatalf("cleared header: records = %#v", rows)
+	}
+}

@@ -1,20 +1,27 @@
 # CSV security
 
-CSV files opened in a spreadsheet can contain cells that start with a formula. Attach the
-`EscapeFormula` formatter before exporting untrusted values to spreadsheet users.
+CSV cells can act as spreadsheet formulas. Use strict formula escaping when exporting untrusted
+values to spreadsheet users.
 
-The writer applies the formatter before encoding the record.
+`laravelcsv.StreamDownload` applies strict escaping by default. Use
+`laravelcsv.WithoutEscapeFormula()` for machine-to-machine streams that require raw cell values.
+For a core writer, install the formatter before writing records.
 
 ```go
-var formulas csv.EscapeFormula
+formulas := csv.DefaultStrictEscapeFormula()
 writer := csv.NewWriter(output)
 writer.AddFormatter(formulas.EscapeRecord)
 ```
 
-The default triggers are `=`, `-`, `+`, `@`, tab and carriage return. Add single-byte triggers
-for the spreadsheet clients you support. For example, `csv.NewEscapeFormula("'", "\n", "|")`
-includes line feed and the pipe character. The formatter also escapes cells that already begin
-with its prefix so an importer can reverse the transformation with `UnescapeRecord`.
+The strict formatter checks for formula triggers after leading ASCII whitespace and also guards
+cells that start with line feed, vertical tab, or form feed. For example, it adds an apostrophe to
+`" =1+1"` and preserves `" leading text"`. Use `csv.StrictEscapeFormula("|")` to add a single-byte
+trigger. The formatter doubles existing apostrophe prefixes so `UnescapeRecord` can recover the
+original cells.
+
+The zero-value `csv.EscapeFormula` uses league/csv's original first-byte triggers `=`, `-`, `+`, `@`,
+tab and carriage return. `Download` streams the bytes already supplied by its source, so apply
+escaping while preparing that source for spreadsheet downloads.
 
 Use `NewStreamReader` for single-pass imports. `DefaultLimits` sets finite bounds for parsed fields,
 records, column counts, buffered input and sorting. Treat `ErrLimitExceeded` as a failed import.

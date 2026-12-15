@@ -10,6 +10,7 @@ type EscapeFormula struct {
 	prefix     string
 	extra      string
 	configured bool
+	strict     bool
 }
 
 // NewEscapeFormula creates a League CSV EscapeFormula with a custom prefix and triggers.
@@ -20,7 +21,25 @@ func NewEscapeFormula(prefix string, extra ...string) (EscapeFormula, error) {
 			return EscapeFormula{}, invalid("formula triggers must be one byte")
 		}
 	}
-	return EscapeFormula{prefix, strings.Join(extra, ""), true}, nil
+	return EscapeFormula{prefix: prefix, extra: strings.Join(extra, ""), configured: true}, nil
+}
+
+// DefaultStrictEscapeFormula creates a hardened League CSV EscapeFormula with
+// the apostrophe prefix. Use it for CSV exports intended for spreadsheets.
+func DefaultStrictEscapeFormula() EscapeFormula { return EscapeFormula{strict: true} }
+
+// StrictEscapeFormula creates a hardened League CSV EscapeFormula with extra
+// single-byte triggers. For example, StrictEscapeFormula("|") also guards pipes.
+func StrictEscapeFormula(extra ...string) (EscapeFormula, error) {
+	f, err := NewEscapeFormula("'", extra...)
+	if err != nil {
+		return EscapeFormula{}, err
+	}
+	if strings.Contains(f.extra, "'") {
+		return EscapeFormula{}, invalid("strict formula triggers must differ from the escape prefix")
+	}
+	f.strict = true
+	return f, nil
 }
 
 // Escape implements League CSV EscapeFormula::getEscape.
@@ -57,8 +76,21 @@ func (f EscapeFormula) escape() string {
 }
 
 func (f EscapeFormula) triggered(s string) bool {
-	return s != "" && (strings.IndexByte(FormulaStartingChars, s[0]) >= 0 ||
-		strings.IndexByte(f.extra, s[0]) >= 0 || strings.HasPrefix(s, f.escape()))
+	if s == "" {
+		return false
+	}
+	triggers := FormulaStartingChars + f.extra
+	if strings.IndexByte(triggers, s[0]) >= 0 || strings.HasPrefix(s, f.escape()) {
+		return true
+	}
+	if !f.strict {
+		return false
+	}
+	if strings.IndexByte("\n\v\f", s[0]) >= 0 {
+		return true
+	}
+	trimmed := strings.TrimLeft(s, " \t\r\n\v\f")
+	return trimmed != "" && strings.IndexByte(triggers, trimmed[0]) >= 0
 }
 
 // EscapeField implements League CSV EscapeFormula::escapeField.

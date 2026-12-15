@@ -11,8 +11,14 @@ type dialect struct{ delimiter, enclosure, escape string }
 func defaultDialect() dialect { return dialect{",", "\"", "\\"} }
 
 func (d dialect) validate() error {
-	if len(d.delimiter) != 1 || len(d.enclosure) != 1 || len(d.escape) > 1 {
-		return invalid("delimiter and enclosure must be one byte and escape must be zero or one byte")
+	if len(d.delimiter) != 1 {
+		return invalid("delimiter must be one byte")
+	}
+	if len(d.enclosure) != 1 {
+		return invalid("enclosure must be one byte")
+	}
+	if len(d.escape) > 1 {
+		return invalid("escape must be zero or one byte")
 	}
 	return nil
 }

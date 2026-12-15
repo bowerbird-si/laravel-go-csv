@@ -108,7 +108,7 @@ func (c HTMLConverter) Convert(data TabularData, sections ...[]string) (string, 
 		}
 		b.append("<", tag, "><tr>")
 		for _, cell := range cells {
-			b.append("<th>", html.EscapeString(cell), "</th>")
+			b.append(`<th scope="col">`, html.EscapeString(cell), "</th>")
 		}
 		b.append("</tr></", tag, ">")
 		wrapped = true

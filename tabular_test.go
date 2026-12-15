@@ -227,7 +227,7 @@ func TestMarkupConverters(t *testing.T) {
 		t.Fatal(err)
 	}
 	html, err := htmlConverter.Convert(r, []string{"<Name>", "&Data"})
-	if err != nil || html != `<table><thead><tr><th>&lt;Name&gt;</th><th>&amp;Data</th></tr></thead><tbody><tr><td data-name="name">&lt;script&gt;</td><td data-name="data">A &amp; B</td></tr></tbody></table>` {
+	if err != nil || html != `<table><thead><tr><th scope="col">&lt;Name&gt;</th><th scope="col">&amp;Data</th></tr></thead><tbody><tr><td data-name="name">&lt;script&gt;</td><td data-name="data">A &amp; B</td></tr></tbody></table>` {
 		t.Fatalf("HTML %q: %v", html, err)
 	}
 	xmlConverter, err := (XMLConverter{}).FieldElement(nil, "column")
@@ -281,5 +281,43 @@ func TestJSONConverter(t *testing.T) {
 	if err != nil || size != int64(out.Len()) || !json.Valid(out.Bytes()) ||
 		!strings.Contains(out.String(), "\n  \"0\": {\n    \"name\": ") {
 		t.Fatalf("pretty object %q: %v", out.String(), err)
+	}
+}
+
+func TestDecodeRecords(t *testing.T) {
+	type item struct {
+		ID   int    `csv:"id"`
+		Name string `csv:"name"`
+	}
+	r := mustReader(t, "id,name\n42,Tea\n", WithHeaderOffset(0))
+	var got []item
+	for value, err := range DecodeRecords[item](r) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, value)
+	}
+	if !slices.Equal(got, []item{{ID: 42, Name: "Tea"}}) {
+		t.Fatalf("decoded = %#v", got)
+	}
+}
+
+func TestResultSetFromDatabaseValues(t *testing.T) {
+	// Supply the values in the Go types returned by database/sql scans.
+	fields, err := TypeFormatter([]any{int64(42), "Tea", float64(1.5), nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := NewResultSet([]Record{{Fields: fields}}, "id", "name", "price", "note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := result.First()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"id": "42", "name": "Tea", "price": "1.5", "note": ""}
+	if got := row.Map(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("result row = %v, want %v", got, want)
 	}
 }

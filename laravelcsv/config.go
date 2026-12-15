@@ -28,14 +28,16 @@ type Config struct {
 }
 
 // DefaultConfig returns League CSV's default dialect, LF line endings, and
-// [csv.DefaultLimits]. Formula escaping can be enabled for spreadsheet exports.
+// [csv.DefaultLimits]. Streaming CSV downloads use strict formula escaping by default.
 func DefaultConfig() Config {
 	return Config{
-		Delimiter: ",",
-		Enclosure: "\"",
-		Escape:    "\\",
-		EndOfLine: "\n",
-		Limits:    csv.DefaultLimits(),
+		Delimiter:      ",",
+		Enclosure:      "\"",
+		Escape:         "\\",
+		EndOfLine:      "\n",
+		Limits:         csv.DefaultLimits(),
+		EscapeFormulas: true,
+		FormulaEscape:  csv.DefaultStrictEscapeFormula(),
 	}
 }
 

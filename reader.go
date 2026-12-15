@@ -57,6 +57,9 @@ type Reader struct {
 	tableOps
 	data                     string
 	stream                   io.Reader
+	streamBuffer             *bufio.Reader
+	streamBOM                BOM
+	streamBOMKnown           bool
 	started, consumed        bool
 	parser                   *csvParser
 	dialect                  dialect
@@ -208,15 +211,25 @@ func (r *Reader) SetEscape(value string) error {
 	return r.configure(d)
 }
 
-// SetHeaderOffset implements League CSV Reader::setHeaderOffset. Pass -1 to clear it.
+// SetHeaderOffset implements League CSV Reader::setHeaderOffset. Use 0 for the first row.
 func (r *Reader) SetHeaderOffset(offset int) error {
 	if r.started {
 		return ErrUnavailableStream
 	}
-	if offset < -1 {
-		return invalid("header offset must be at least -1")
+	if offset < 0 {
+		return invalid("header offset must be nonnegative")
 	}
 	r.headerOffset, r.headerLoaded = offset, false
+	return nil
+}
+
+// ClearHeaderOffset implements League CSV Reader::setHeaderOffset(null).
+// After clearing the offset, records are returned without column names.
+func (r *Reader) ClearHeaderOffset() error {
+	if r.started {
+		return ErrUnavailableStream
+	}
+	r.headerOffset, r.headerLoaded = -1, false
 	return nil
 }
 
@@ -252,24 +265,46 @@ func (r *Reader) SetOutputBOM(bom BOM) error {
 // AddFormatter implements League CSV Reader::addFormatter.
 func (r *Reader) AddFormatter(format Formatter) { r.formatters = append(r.formatters, format) }
 
-func (r *Reader) input(raw bool) (*bufio.Reader, error) {
-	var input io.Reader = strings.NewReader(r.data)
-	if r.stream != nil {
-		if r.consumed || raw && r.started {
-			return nil, ErrUnavailableStream
-		}
-		r.started = true
-		input = r.stream
+// InputBOM implements League CSV Reader::getInputBOM. It reports BOMNone
+// when the input has no byte-order mark and preserves the bytes for parsing.
+func (r *Reader) InputBOM() (BOM, error) {
+	if r.stream == nil {
+		bom, _ := TryBOMFromSequence(r.data)
+		return bom, nil
 	}
-	buf := bufio.NewReader(progressReader{input})
-	if !r.includeBOM {
-		bom, err := peekInputBOM(buf)
+	if !r.streamBOMKnown {
+		if r.streamBuffer == nil {
+			r.streamBuffer = bufio.NewReader(progressReader{r.stream})
+		}
+		bom, err := peekInputBOM(r.streamBuffer)
 		if err != nil {
-			return nil, err
+			return BOMNone, err
 		}
-		if bom != BOMNone {
-			_, _ = buf.Discard(bom.Length())
-		}
+		r.streamBOM, r.streamBOMKnown = bom, true
+	}
+	return r.streamBOM, nil
+}
+
+// OutputBOM implements League CSV Reader::getOutputBOM.
+func (r *Reader) OutputBOM() BOM { return r.outputBOM }
+
+func (r *Reader) input(raw bool) (*bufio.Reader, error) {
+	if r.stream != nil && (r.consumed || raw && r.started) {
+		return nil, ErrUnavailableStream
+	}
+	bom, err := r.InputBOM()
+	if err != nil {
+		return nil, err
+	}
+	var buf *bufio.Reader
+	if r.stream != nil {
+		r.started = true
+		buf = r.streamBuffer
+	} else {
+		buf = bufio.NewReader(strings.NewReader(r.data))
+	}
+	if !r.includeBOM && bom != BOMNone {
+		_, _ = buf.Discard(bom.Length())
 	}
 	return buf, nil
 }
@@ -504,7 +539,7 @@ func rawChunks(input io.Reader, bom BOM, size int) iter.Seq2[[]byte, error] {
 			n, err := source.Read(buf[used:])
 			used += n
 			if used == size || err != nil {
-				if used > 0 && !yield(slices.Clone(buf[:used]), nil) {
+				if (used > 0 || errors.Is(err, io.EOF)) && !yield(slices.Clone(buf[:used]), nil) {
 					return
 				}
 				used = 0

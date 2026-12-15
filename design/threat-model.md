@@ -30,7 +30,7 @@ Adversaries:
 
 | Threat | Mitigation | Where |
 | --- | --- | --- |
-| CSV / spreadsheet formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`, or custom triggers) | `EscapeFormula` prefixes any cell starting with a formula trigger or the escape prefix itself (default `'`), matching `league/csv` 9.31.1 and preserving invertibility via `UnescapeRecord`. Single-byte validation rejects multi-byte trigger strings. `docs/security.md` documents when to attach `EscapeFormula` and how to add extra triggers (such as `\n` or `\|`) for specific spreadsheet clients. | `escape_formula.go`, `writer.go`, `laravelcsv/` |
+| CSV / spreadsheet formula injection (`=`, `+`, `-`, `@` and spreadsheet control bytes) | The default core formatter guards the first byte as in `league/csv` 9.31.1. Strict escaping also scans past leading ASCII whitespace and guards leading line feed, vertical tab and form feed. Both escape the prefix itself so `UnescapeRecord` can recover the original cells. Laravel's streaming CSV response uses strict escaping by default. | `escape_formula.go`, `writer.go`, `laravelcsv/` |
 | Memory exhaustion from huge fields, huge records, or unclosed quotes | `Limits` enforces finite defaults on every parser and stream reader: `MaxFieldBytes` (10 MiB), `MaxRecordBytes` (64 MiB), `MaxFieldsPerRecord` (100,000), `MaxInputBytes` (256 MiB for buffered reads), and `MaxSortRecords` (1,000,000 for `Statement.OrderBy`). Exceeding any limit fails closed with `ErrLimitExceeded`. `NewStreamReader` parses single-pass without buffering the full stream. | `limits.go`, `parser.go`, `reader.go`, `statement.go` |
 | Blocking worker goroutines on FIFOs or special files | On Unix, `NewReaderFromPath` and `laravelcsv.FromUpload` open files with `O_NONBLOCK\|O_CLOEXEC` and validate `fstat` (`Mode().IsRegular()`) before reading, rejecting FIFOs, directories, sockets, and device nodes with `ErrUnavailableStream`. | `file_unix.go`, `file_other.go`, `laravelcsv/upload.go` |
 | HTTP header injection or path separators in download filenames | `DownloadHeaders` rejects empty `contentType`, any `\r`, `\n`, or `\x00` in `contentType` or `filename`, and `/` or `\` in `filename`. It produces RFC 6266 `Content-Disposition` with an ASCII fallback and lowercase percent-encoded `filename*=UTF-8''...`. `laravelcsv` additionally sets `X-Content-Type-Options: nosniff`. | `headers.go`, `laravelcsv/response.go` |
@@ -42,7 +42,7 @@ Adversaries:
 
 ## Assumptions
 
-- `EscapeFormula` is opt-in on `Writer` (matching `league/csv` 9.31.1), because raw CSV pipelines and machine-to-machine imports require unescaped data; applications exporting untrusted data for human spreadsheet users must attach `EscapeFormula` (or enable `EscapeFormulas` in `laravelcsv`).
+- Attach `DefaultStrictEscapeFormula` to a core writer for spreadsheet exports. The Laravel adapter applies it to `StreamDownload` automatically. Machine-to-machine callers can use `WithoutEscapeFormula()` to retain raw cells. A direct `Download` streams the source bytes, so escape untrusted cells when building its source.
 - Applications calling `NewReaderFromPath` or `NewWriterToPath` are responsible for path authorization (never passing untrusted user paths directly without allowlisting).
 - `Statement` queries using user-supplied column names or values still rely on application-level authorization for which columns/rows a caller is permitted to read.
 

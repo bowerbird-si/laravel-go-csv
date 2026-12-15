@@ -92,6 +92,12 @@ func WithEscapeFormula(value csv.EscapeFormula) StreamOption {
 	}
 }
 
+// WithoutEscapeFormula disables League CSV EscapeFormula for this stream.
+// Use it for machine-to-machine exports that require unchanged cell values.
+func WithoutEscapeFormula() StreamOption {
+	return func(c *streamConfig) { c.EscapeFormulas = false }
+}
+
 // WithFlushThreshold sets League CSV Writer::setFlushThreshold to a positive
 // number of rows. The stream also flushes when its byte buffer fills.
 func WithFlushThreshold(rows int) StreamOption {
