@@ -1,0 +1,2 @@
+go test fuzz v1
+string("cell=01,02-02,3;1,1")

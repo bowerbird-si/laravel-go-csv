@@ -6,8 +6,7 @@
 
 Go port of [`league/csv`](https://github.com/thephpleague/csv): RFC 4180 streaming CSV reader and writer, Statement queries, header mapping, BOM and charset handling, and formula-injection escaping. Community package, not affiliated with Laravel.
 
-It aims to produce the same output as the PHP package on Laravel for Go, and is tested against fixtures
-that PHP itself generates.
+The core uses the Go standard library. The reader can process a stream one record at a time.
 
 **Status:** in development, not released yet.
 
@@ -22,14 +21,30 @@ package csv_test
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/bowerbird-si/laravel-go-csv"
 )
 
-// The quick start: the README shows this example, and CI runs it.
 func Example() {
-	fmt.Println(csv.Version != "")
-	// Output: true
+	reader, err := csv.NewStreamReader(strings.NewReader("course,score\nalgebra,12\ngeometry,9\n"),
+		csv.WithHeaderOffset(0), csv.WithEscape(""))
+	if err != nil {
+		panic(err)
+	}
+	type score struct {
+		Course string `csv:"course"`
+		Score  int    `csv:"score"`
+	}
+	for entry, err := range csv.DecodeRecords[score](reader) {
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(entry.Course, entry.Score)
+	}
+	// Output:
+	// algebra 12
+	// geometry 9
 }
 ```
 
@@ -51,7 +66,12 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- Query regular expressions use Go's RE2-compatible syntax. The parser and query engine enforce
+  finite resource limits by default.
+- Charset conversion supports the UTF encodings, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252.
+  Malformed input decodes to the Unicode replacement character.
+- The XML converter uses namespace-free names and returns a string. The HTML converter rejects
+  configurable attributes that can run scripts or load resources.
 
 ## Installation and configuration
 
@@ -66,10 +86,13 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-csv/blob/main/docs/in
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 0 PHP fixtures (counted by `kit readme`)
+20 tests · 0 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
+## Related packages
+
+- [`laravel-rust-csv`](https://github.com/bowerbird-si/laravel-rust-csv): the Rust version of this package.
 <!-- /kit:related -->
 
 ## Contributing
