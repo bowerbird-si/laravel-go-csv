@@ -20,20 +20,20 @@ type Config struct {
 	EndOfLine string
 	Quoting   csv.Quoting
 	OutputBOM csv.BOM
-	// EscapeFormulas installs the League CSV EscapeFormula formatter.
+	// EscapeFormulas installs the League CSV EscapeFormula guard.
 	EscapeFormulas bool
 	FormulaEscape  csv.EscapeFormula
 	// Limits bounds parsing and buffered upload input.
 	Limits csv.Limits
 }
 
-// DefaultConfig returns League CSV's default dialect, LF line endings, and
+// DefaultConfig returns a doubled-quote CSV dialect, LF line endings, and
 // [csv.DefaultLimits]. Streaming CSV downloads use strict formula escaping by default.
 func DefaultConfig() Config {
 	return Config{
 		Delimiter:      ",",
 		Enclosure:      "\"",
-		Escape:         "\\",
+		Escape:         "",
 		EndOfLine:      "\n",
 		Limits:         csv.DefaultLimits(),
 		EscapeFormulas: true,
@@ -72,7 +72,9 @@ func (c Config) writer(out io.Writer) (*csv.Writer, error) {
 		return nil, err
 	}
 	if c.EscapeFormulas {
-		w.AddFormatter(c.FormulaEscape.EscapeRecord)
+		if err := w.SetFormulaGuard(c.FormulaEscape); err != nil {
+			return nil, err
+		}
 	}
 	return w, nil
 }

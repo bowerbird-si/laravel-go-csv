@@ -367,6 +367,11 @@ func (r *Reader) tableLimits() Limits { return r.limits }
 
 // Header implements League CSV Reader::getHeader.
 func (r *Reader) Header() ([]string, error) {
+	header, err := r.sourceHeader()
+	return slices.Clone(header), err
+}
+
+func (r *Reader) sourceHeader() ([]string, error) {
 	if r.headerOffset == -1 {
 		return nil, nil
 	}
@@ -374,7 +379,7 @@ func (r *Reader) Header() ([]string, error) {
 		r.header, r.headerErr = r.loadHeader()
 		r.headerLoaded = true
 	}
-	return slices.Clone(r.header), r.headerErr
+	return r.header, r.headerErr
 }
 
 func (r *Reader) loadHeader() ([]string, error) {
@@ -415,52 +420,74 @@ func (r *Reader) loadHeader() ([]string, error) {
 	}
 }
 
-func (r *Reader) records(override []string, useHeader bool) iter.Seq2[Record, error] {
+func (r *Reader) records(override []string, useHeader, public bool) iter.Seq2[Record, error] {
 	return func(yield func(Record, error) bool) {
 		header := override
 		if r.consumed {
 			yield(Record{}, ErrUnavailableStream)
 			return
 		}
-		if useHeader || r.stream != nil && r.headerOffset >= 0 {
-			actual, err := r.Header()
+		if useHeader {
+			var err error
+			header, err = r.sourceHeader()
 			if err != nil {
 				yield(Record{}, err)
 				return
 			}
-			if useHeader {
-				header = actual
+		} else if public {
+			if err := validateHeader(header); err != nil {
+				yield(Record{}, err)
+				return
 			}
 		}
-		if err := validateHeader(header); err != nil {
-			yield(Record{}, err)
-			return
+		for row, err := range r.rawRecords() {
+			if err != nil {
+				yield(Record{}, err)
+				return
+			}
+			row = row.withHeader(header)
+			if public {
+				row.Header = slices.Clone(header)
+			}
+			if len(r.formatters) > 0 {
+				present := len(row.Fields)
+				row.Fields = row.paddedFields()
+				if present < len(row.Fields) {
+					row.missing = make([]bool, len(row.Fields))
+					for i := present; i < len(row.Fields); i++ {
+						row.missing[i] = true
+					}
+				}
+				for _, format := range r.formatters {
+					row.Fields = format(row.Fields)
+				}
+			}
+			if !yield(row, nil) {
+				return
+			}
 		}
+	}
+}
+
+// rawRecords iterates the data rows before applying a header or formatting.
+func (r *Reader) rawRecords() iter.Seq2[Record, error] {
+	return func(yield func(Record, error) bool) {
 		p, err := r.newParser()
 		if err != nil {
 			yield(Record{}, err)
 			return
 		}
+		emit := func(row Record) bool {
+			return row.Offset == r.headerOffset || len(row.Fields) == 0 && !r.includeEmpty || yield(row, nil)
+		}
 		if r.stream != nil {
 			r.consumed = true
-		}
-		emit := func(row Record) bool {
-			if row.Offset == r.headerOffset || len(row.Fields) == 0 && !r.includeEmpty {
-				return true
-			}
-			row = row.withHeader(slices.Clone(header))
-			for _, format := range r.formatters {
-				row.Fields = format(row.Fields)
-			}
-			return yield(row, nil)
-		}
-		prefix := r.prefix
-		if r.stream != nil {
+			prefix := r.prefix
 			r.prefix = nil
-		}
-		for _, row := range prefix {
-			if !emit(row) {
-				return
+			for _, row := range prefix {
+				if !emit(row) {
+					return
+				}
 			}
 		}
 		for {
@@ -483,7 +510,25 @@ func (r *Reader) records(override []string, useHeader bool) iter.Seq2[Record, er
 
 // Records implements League CSV Reader::getRecords. An optional header overrides column names.
 func (r *Reader) Records(header ...string) iter.Seq2[Record, error] {
-	return r.records(slices.Clone(header), len(header) == 0)
+	return r.records(slices.Clone(header), len(header) == 0, true)
+}
+
+// Count implements League CSV recordCount without header mapping or formatter callbacks.
+func (r *Reader) Count() (int, error) {
+	if r.consumed {
+		return 0, ErrUnavailableStream
+	}
+	if _, err := r.sourceHeader(); err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, err := range r.rawRecords() {
+		if err != nil {
+			return 0, err
+		}
+		count++
+	}
+	return count, nil
 }
 
 // ToString implements League CSV Reader::toString with the configured buffer limit.

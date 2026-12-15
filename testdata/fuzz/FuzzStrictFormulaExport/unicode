@@ -1,0 +1,5 @@
+go test fuzz v1
+string("\ufeff=SUM(A1:A2)")
+string("\u00a0\u200b＝1+1")
+string("\u2060\u200d＠sum")
+byte(2)

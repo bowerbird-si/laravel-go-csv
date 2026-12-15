@@ -1,11 +1,13 @@
 package laravelcsv_test
 
 import (
+	stdcsv "encoding/csv"
 	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -223,7 +225,6 @@ func TestPackageRegistration(t *testing.T) {
 	pkg := laravelcsv.New(func(cfg *laravelcsv.Config) {
 		retained = cfg
 		cfg.Delimiter = ";"
-		cfg.Enclosure = "'"
 		cfg.Quoting = csv.QuotingAll
 		cfg.EscapeFormulas = true
 	})
@@ -242,7 +243,7 @@ func TestPackageRegistration(t *testing.T) {
 	}
 	custom := newApp(t, route, pkg)
 	retained.Delimiter = ":"
-	assertResponse(t, custom.Get("/").AssertOK(), "text/csv", "", "'Tea';'''=1+1'\n")
+	assertResponse(t, custom.Get("/").AssertOK(), "text/csv", "", "\"Tea\";\"'=1+1\"\n")
 	defaults := newApp(t, route)
 	assertResponse(t, defaults.Get("/").AssertOK(), "text/csv", "", "Tea,'=1+1\n")
 	if got := laravelcsv.ConfigFrom(nil); got != laravelcsv.DefaultConfig() {
@@ -251,6 +252,8 @@ func TestPackageRegistration(t *testing.T) {
 
 	for _, change := range []func(*laravelcsv.Config){
 		func(c *laravelcsv.Config) { c.Delimiter = "bad" },
+		func(c *laravelcsv.Config) { c.Enclosure = "'" },
+		func(c *laravelcsv.Config) { c.OutputBOM = csv.BOMUTF16LE },
 		func(c *laravelcsv.Config) { c.Quoting, c.Escape = csv.QuotingEscapeOnly, "" },
 		func(c *laravelcsv.Config) { c.OutputBOM = "bad" },
 		func(c *laravelcsv.Config) { c.Limits.MaxInputBytes = -1 },
@@ -402,5 +405,88 @@ func TestStreamDownloadFormulaEscaping(t *testing.T) {
 	assertResponse(t, client.Get("/spreadsheet").AssertOK(), "text/csv", "", "Tea,\"' =1+1\"\nsafe,\" leading text\"\n")
 	for _, path := range []string{"/raw", "/league"} {
 		assertResponse(t, client.Get(path).AssertOK(), "text/csv", "", "Tea,\" =1+1\"\nsafe,\" leading text\"\n")
+	}
+}
+
+func TestProtectedStreamDownloadDialect(t *testing.T) {
+	client := newApp(t, func(route *routing.Router) {
+		route.Get("/", func(*web.Request) *web.Response {
+			return respond(laravelcsv.StreamDownload("", func(w *csv.Writer) error {
+				for _, err := range []error{
+					w.SetEscape("\\"), w.SetQuoting(csv.QuotingNone), w.SetFormulaGuard(csv.EscapeFormula{}),
+					w.SetDelimiter(";"), w.SetEnclosure("'"),
+				} {
+					if !errors.Is(err, csv.ErrInvalidArgument) {
+						return errors.New("producer changed the protected dialect or formula guard")
+					}
+				}
+				w.SetEndOfLine("\n=1+1\n")
+				if _, err := w.InsertOne([]string{"safe"}); !errors.Is(err, csv.ErrInvalidArgument) {
+					return errors.New("producer wrote a row with an unsafe terminator")
+				}
+				w.SetEndOfLine("\n")
+				w.AddFormatter(func(fields []string) []string {
+					fields[1] = "=1+1"
+					return fields
+				})
+				w.AddValidator(func(fields []string) bool {
+					guarded := fields[1] == "'=1+1"
+					fields[1] = "=2+2"
+					return guarded
+				}, "guard is applied before validation")
+				_, err := w.InsertAll([][]string{
+					{"literal \\\",=CMD|example", "replace me", "line one\nline two"},
+					{"plain", "replace me", "comma, quote \" and newline\n"},
+				})
+				return err
+			}))
+		})
+	})
+	body := client.Get("/").AssertOK().Body
+	got, err := stdcsv.NewReader(strings.NewReader(body)).ReadAll()
+	want := [][]string{
+		{"literal \\\",=CMD|example", "'=1+1", "line one\nline two"},
+		{"plain", "'=1+1", "comma, quote \" and newline\n"},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("read downloaded CSV = %q, %v, want %q (raw %q)", got, err, want, body)
+	}
+}
+
+func TestProtectedStreamOptions(t *testing.T) {
+	produce := func(*csv.Writer) error { return nil }
+	cases := []struct {
+		name      string
+		configure func(*laravelcsv.Config)
+		options   []laravelcsv.StreamOption
+	}{
+		{"escape", func(c *laravelcsv.Config) { c.Escape = "\\" }, []laravelcsv.StreamOption{laravelcsv.WithEscape("\\")}},
+		{"unquoted", func(c *laravelcsv.Config) { c.Quoting = csv.QuotingNone }, []laravelcsv.StreamOption{laravelcsv.WithQuoting(csv.QuotingNone)}},
+		{"escape only", func(c *laravelcsv.Config) { c.Quoting, c.Escape = csv.QuotingEscapeOnly, "\\" }, []laravelcsv.StreamOption{
+			laravelcsv.WithEscape("\\"), laravelcsv.WithQuoting(csv.QuotingEscapeOnly),
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := laravelcsv.DefaultConfig()
+			tc.configure(&cfg)
+			if err := cfg.Validate(); !errors.Is(err, csv.ErrInvalidArgument) {
+				t.Errorf("protected Config.Validate: %v", err)
+			}
+			cfg.EscapeFormulas = false
+			if err := cfg.Validate(); err != nil {
+				t.Errorf("unprotected Config.Validate: %v", err)
+			}
+			if _, err := laravelcsv.StreamDownload("", produce, tc.options...); !errors.Is(err, csv.ErrInvalidArgument) {
+				t.Errorf("protected StreamDownload: %v", err)
+			}
+			options := append(tc.options, laravelcsv.WithoutEscapeFormula())
+			if _, err := laravelcsv.StreamDownload("", produce, options...); err != nil {
+				t.Errorf("unprotected StreamDownload: %v", err)
+			}
+		})
+	}
+	if _, err := laravelcsv.StreamDownload("", produce, laravelcsv.WithQuoting(csv.QuotingEscapeOnly)); !errors.Is(err, csv.ErrInvalidArgument) {
+		t.Errorf("protected EscapeOnly without an escape byte: %v", err)
 	}
 }

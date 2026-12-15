@@ -8,19 +8,35 @@ Treat every uploaded or external CSV byte stream, download filename derived from
 
 ## Spreadsheet formula injection
 
-Spreadsheet applications can evaluate cells starting with `=`, `+`, `-`, `@`, tab (`\t`), carriage return (`\r`), or leading whitespace followed by a formula trigger.
+`laravelcsv.StreamDownload` installs `csv.DefaultStrictEscapeFormula()` after the producer’s
+formatters and before validators. Its default empty escape byte doubles embedded quotes.
+With the guard enabled, use `QuotingMinimal`, `QuotingAll`, or `QuotingNonNumeric`
+and LF or CRLF line endings. The guard locks the configured delimiter and enclosure.
+Use the same dialect in the spreadsheet importer.
+Pass `laravelcsv.WithoutEscapeFormula()` for machine-to-machine exports that require unchanged cell values.
 
-- **`laravelcsv.StreamDownload`** applies `csv.DefaultStrictEscapeFormula()` automatically so untrusted rows are neutralized before reaching spreadsheet users. Pass `laravelcsv.WithoutEscapeFormula()` only for raw machine-to-machine exports.
-- **`laravelcsv.Download`** streams bytes already prepared by its `ByteSource`, so attach a formula escaper while building the writer before calling `Download`.
-- **Core `csv.Writer`** does not enable formula escaping by default (matching `league/csv` 9.31.1). Attach the strict formatter before writing spreadsheet exports:
+The strict guard prefixes a cell with an apostrophe if it starts with a UTF-8 BOM or an apostrophe,
+or if it encounters a formula trigger after leading Unicode whitespace, BOMs, or
+U+200B, U+200C, U+200D, or U+2060. It treats `=`, `-`, `+`, `@`, tab, carriage return,
+line feed, vertical tab, form feed, and `＝`, `－`, `＋`, `＠` as triggers. `UnescapeRecord`
+recovers the original cell bytes. Use `StrictEscapeFormula("|")` to add a single-byte trigger.
+Tests check boundaries and prefix preservation with Go’s RFC 4180 reader. Verify import behavior
+with the spreadsheet applications and import settings your users rely on.
+
+`laravelcsv.Download` streams an existing source verbatim. To prepare that source, install the
+guard on the core writer and check both configuration errors.
 
 ```go
-formulas := csv.DefaultStrictEscapeFormula()
 writer := csv.NewWriter(output)
-writer.AddFormatter(formulas.EscapeRecord)
+if err := writer.SetEscape(""); err != nil {
+	return err
+}
+if err := writer.SetFormulaGuard(csv.DefaultStrictEscapeFormula()); err != nil {
+	return err
+}
 ```
 
-`csv.DefaultStrictEscapeFormula()` prefixes cells whose first non-ASCII-whitespace byte is a formula trigger (`=`, `-`, `+`, `@`, `\t`, `\r`, `\n`), cells starting with `\n`, `\v`, or `\f`, and cells starting with the escape prefix (`'`) so `UnescapeRecord` can recover the original cell losslessly. Use `csv.StrictEscapeFormula("|")` to add extra single-byte triggers. Use `csv.EscapeFormula{}` or `csv.NewEscapeFormula` when you need exact `league/csv` 9.31.1 first-byte trigger behaviour.
+`csv.EscapeFormula{}` and `csv.NewEscapeFormula` provide the PHP-compatible first-byte behavior.
 
 ## Unbounded input and resource limits
 
@@ -31,11 +47,16 @@ writer.AddFormatter(formulas.EscapeRecord)
 | `MaxFieldBytes` | 10 MiB | Single unclosed or oversized field |
 | `MaxRecordBytes` | 64 MiB | Oversized raw row |
 | `MaxFieldsPerRecord` | 100,000 | Million-column delimiter bombs |
-| `MaxInputBytes` | 256 MiB | Buffered `NewReaderFromReader`, `NewReaderFromPath`, `FromUpload`, and `ToString` |
+| `MaxInputBytes` | 256 MiB | Buffered input, tabular materialization, and encoded JSON rows |
 | `MaxSortRecords` | 1,000,000 | Unbounded memory during `Statement.OrderBy*` |
 | `MaxRegexLength` | 4,096 bytes | Oversized regex patterns in `ComparisonRegexp` |
 
-Exceeding any limit fails closed with `csv.ErrLimitExceeded`. Prefer `NewStreamReader` and `laravelcsv.StreamFromUpload` for large uploads so memory stays proportional to a single record.
+Exceeding a limit returns `csv.ErrLimitExceeded`. `NewStreamReader` and
+`laravelcsv.StreamFromUpload` enforce the parser’s per-field and per-record limits.
+Resolving a non-zero header offset can buffer preceding records under `MaxInputBytes`.
+Set an ingress request-size quota to cap the total size accepted by `StreamFromUpload`.
+`Writer` buffers one serialized row at a time. The producer bounds row sizes independently
+of parser `Limits`.
 
 ## File opens and upload safety
 

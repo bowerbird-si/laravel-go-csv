@@ -1,0 +1,5 @@
+go test fuzz v1
+string("backslash\\\",=CMD|example")
+string("'\t=1+1")
+string("line one\r\nline two,\"quoted\"")
+byte(0)

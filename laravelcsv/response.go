@@ -83,7 +83,7 @@ func WithOutputBOM(value csv.BOM) StreamOption {
 	return func(c *streamConfig) { c.OutputBOM = value }
 }
 
-// WithEscapeFormula installs a League CSV EscapeFormula formatter. Pass
+// WithEscapeFormula installs a League CSV EscapeFormula guard. Pass
 // csv.EscapeFormula{} to use an apostrophe prefix.
 func WithEscapeFormula(value csv.EscapeFormula) StreamOption {
 	return func(c *streamConfig) {

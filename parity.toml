@@ -145,6 +145,7 @@ upstream = "Writer::insertOne/insertAll/setEndOfLine/setFlushThreshold()"
 status = "covered"
 core = true
 tests = [
+  "core_test.go::TestWriterModesAndValidation",
   "conformance_test.go::TestConformanceWriterInsertAndQuoting",
   "testdata/conformance/writer.json#writer-minimal-default",
   "testdata/conformance/writer.json#writer-custom-delimiter-enclosure-crlf",
@@ -359,6 +360,7 @@ upstream = "Statement::select/selectAllExcept/when/process() and ResultSet"
 status = "covered"
 core = true
 tests = [
+  "gate_fixes_test.go::TestStatementWhen",
   "conformance_test.go::TestConformanceStatementQueries",
   "testdata/conformance/statement.json#statement-combined-pipeline",
   "testdata/conformance/statement.json#statement-select-all-except",
@@ -383,9 +385,11 @@ tests = [
 [[ability]]
 id = "fragment.finder"
 upstream = "FragmentFinder::findAll/findFirst/findFirstOrFail() and Reader::matching* (RFC 7111 row/col/cell)"
-status = "covered"
+status = "diverged"
 core = false
+reason = "FindFirst and FindFirstOrFail skip empty cell selections to return the first selection containing records. PHP checks only the first valid cell selection."
 tests = [
+  "gate_fixes_test.go::TestCellFragmentBudgetAndFindFirst",
   "conformance_test.go::TestConformanceFragmentFinder",
   "testdata/conformance/converters_and_fragments.json#fragment-row-range-and-list",
   "testdata/conformance/converters_and_fragments.json#fragment-row-open-end",
@@ -400,16 +404,18 @@ upstream = "HTMLConverter::convert/table/tr/td/formatter/when()"
 status = "covered"
 core = false
 tests = [
+  "gate_fixes_test.go::TestHTMLConverterWhen",
   "conformance_test.go::TestConformanceHTMLConverter",
   "testdata/conformance/converters_and_fragments.json#html-convert-basic-with-header-footer-and-escaping",
 ]
 
 [[ability]]
 id = "converter.json"
-upstream = "JsonConverter::encode/format(Standard|NdJson|NdJsonHeader|NdJsonHeaderLess)/withPrettyPrint/formatter()"
+upstream = "JsonConverter::encode/format(Standard|NdJson|NdJsonHeader|NdJsonHeaderLess)/withPrettyPrint/formatter/when()"
 status = "covered"
 core = false
 tests = [
+  "gate_fixes_test.go::TestJsonConverterWhen",
   "conformance_test.go::TestConformanceJsonConverter",
   "testdata/conformance/converters_and_fragments.json#json-convert-standard",
   "testdata/conformance/converters_and_fragments.json#json-convert-ndjson",
@@ -418,10 +424,11 @@ tests = [
 
 [[ability]]
 id = "converter.xml"
-upstream = "XMLConverter::import/supportsHeader/rootElement/recordElement/fieldElement/formatter()"
+upstream = "XMLConverter::import/supportsHeader/rootElement/recordElement/fieldElement/formatter/when()"
 status = "covered"
 core = false
 tests = [
+  "gate_fixes_test.go::TestXMLConverterWhen",
   "conformance_test.go::TestConformanceXMLConverter",
   "testdata/conformance/converters_and_fragments.json#xml-convert-basic-and-escaping",
   "testdata/conformance/converters_and_fragments.json#xml-supports-header-valid",
@@ -480,6 +487,7 @@ status = "diverged"
 core = false
 reason = "DecodeRecords maps cells to Go struct fields with csv tags and supports encoding.TextUnmarshaler for custom decoding. PHP attributes and enum mapping have no Go equivalent."
 tests = [
+  "gate_fixes_test.go::TestTypeFormatterConfiguration",
   "tabular_test.go::TestDecodeRecords",
 ]
 

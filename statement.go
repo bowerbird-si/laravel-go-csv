@@ -292,13 +292,17 @@ func (s Statement) SelectAllExcept(columns ...ColumnRef) Statement {
 
 // When implements League CSV Statement::when.
 func (s Statement) When(condition bool, success func(Statement) Statement, failure ...func(Statement) Statement) Statement {
+	return when(s, condition, success, failure)
+}
+
+func when[T any](value T, condition bool, success func(T) T, failure []func(T) T) T {
 	if condition {
-		return success(s)
+		return success(value)
 	}
 	if len(failure) > 0 && failure[0] != nil {
-		return failure[0](s)
+		return failure[0](value)
 	}
-	return s
+	return value
 }
 
 func (s Statement) projection(header []string) ([]string, func(Record) Record, error) {
@@ -388,6 +392,11 @@ func (s Statement) Process(data TabularData, header ...string) (*ResultSet, erro
 	if err := validateHeader(header); err != nil {
 		return nil, err
 	}
+	return s.process(data, header)
+}
+
+// process uses a prepared, immutable source header.
+func (s Statement) process(data TabularData, header []string) (*ResultSet, error) {
 	limits := dataLimits(data)
 	predicate, err := compileConditions(s.conditions, header, limits)
 	if err != nil {

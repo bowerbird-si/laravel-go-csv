@@ -1,6 +1,10 @@
 package csv
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // FormulaStartingChars lists the default League CSV EscapeFormula triggers.
 const FormulaStartingChars = "=-+@\t\r"
@@ -86,11 +90,26 @@ func (f EscapeFormula) triggered(s string) bool {
 	if !f.strict {
 		return false
 	}
-	if strings.IndexByte("\n\v\f", s[0]) >= 0 {
+	if strings.HasPrefix(s, string(BOMUTF8)) {
 		return true
 	}
-	trimmed := strings.TrimLeft(s, " \t\r\n\v\f")
-	return trimmed != "" && strings.IndexByte(triggers, trimmed[0]) >= 0
+	for s != "" {
+		if strings.IndexByte(triggers, s[0]) >= 0 {
+			return true
+		}
+		r, size := utf8.DecodeRuneInString(s)
+		switch r {
+		case '\n', '\v', '\f', '＝', '＋', '－', '＠':
+			return true
+		case '\uFEFF', '\u200B', '\u200C', '\u200D', '\u2060':
+		default:
+			if !unicode.IsSpace(r) {
+				return false
+			}
+		}
+		s = s[size:]
+	}
+	return false
 }
 
 // EscapeField implements League CSV EscapeFormula::escapeField.

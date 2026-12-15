@@ -2,6 +2,7 @@ package csv
 
 import (
 	"cmp"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,26 +85,74 @@ func snapshot(data TabularData) (*ResultSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := (tableOps{data}).AllRecords()
-	if err != nil {
-		return nil, err
-	}
-	return storedResult(rows, header, dataLimits(data)), nil
+	return snapshotWithHeader(data, header, endOfTable)
 }
 
-func (FragmentFinder) find(expression string, data TabularData) ([]*ResultSet, bool, error) {
+func snapshotWithHeader(data TabularData, header []string, last int) (*ResultSet, error) {
+	limits := dataLimits(data)
+	remaining := budget(limits)
+	var rows []Record
+	for row, err := range sourceRecords(data, header) {
+		if err != nil {
+			return nil, err
+		}
+		row.Header = nil
+		if err := accountRecord(&remaining, row); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row.clone())
+		if len(rows)-1 == last {
+			break
+		}
+	}
+	return ownedResult(rows, header, limits), nil
+}
+
+// sourceRecords reuses the validated header on the internal Reader path.
+func sourceRecords(data TabularData, header []string) iter.Seq2[Record, error] {
+	if reader, ok := data.(*Reader); ok {
+		return reader.records(header, false, false)
+	}
+	return data.Records()
+}
+
+func accountFragmentHeader(remaining *int64, header []string) error {
+	if *remaining < 0 {
+		return nil
+	}
+	if int64(len(header)) > *remaining/16 {
+		return limitError("fragment header")
+	}
+	*remaining -= int64(len(header)) * 16
+	for _, name := range header {
+		if err := accountBytes(remaining, int64(len(name)), "fragment header"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (FragmentFinder) find(expression string, data TabularData, first, strict bool) ([]*ResultSet, error) {
 	if data == nil {
-		return nil, false, invalid("nil fragment source")
+		return nil, invalid("nil fragment source")
 	}
 	limits := dataLimits(data)
-	empty := func() []*ResultSet { return []*ResultSet{newResultSet(nil, nil, limits)} }
+	empty := func() ([]*ResultSet, error) {
+		if first {
+			if strict {
+				return nil, ErrFragmentNotFound
+			}
+			return nil, nil
+		}
+		return []*ResultSet{newResultSet(nil, nil, limits)}, nil
+	}
 	if limits.MaxInputBytes > 0 && int64(len(expression)) > limits.MaxInputBytes {
-		return nil, false, limitError("fragment expression bytes")
+		return nil, limitError("fragment expression bytes")
 	}
 	kind, expression, _ := strings.Cut(expression, "=")
 	kind = strings.ToLower(kind)
 	if kind != "row" && kind != "col" && kind != "cell" {
-		return empty(), false, nil
+		return empty()
 	}
 	var selections []fragment
 	allValid := true
@@ -114,16 +163,41 @@ func (FragmentFinder) find(expression string, data TabularData) ([]*ResultSet, b
 			allValid = false
 			continue
 		}
-		if remaining >= 0 {
-			if remaining < 64 {
-				return nil, false, limitError("fragment selections")
-			}
-			remaining -= 64
+		if err := accountBytes(&remaining, 64, "fragment selections"); err != nil {
+			return nil, err
 		}
 		selections = append(selections, f)
 	}
-	if len(selections) == 0 {
-		return empty(), false, nil
+	if len(selections) == 0 || strict && !allValid {
+		return empty()
+	}
+	header, err := data.Header()
+	if err != nil {
+		return nil, err
+	}
+	if err := accountFragmentHeader(&remaining, header); err != nil {
+		return nil, err
+	}
+	if err := validateHeader(header); err != nil {
+		return nil, err
+	}
+	var results []*ResultSet
+	add := func(result *ResultSet) (bool, error) {
+		if first {
+			if result.singlePass {
+				var err error
+				result, err = snapshot(result)
+				if err != nil {
+					return false, err
+				}
+			}
+			row, err := result.First()
+			if err != nil || row.width() == 0 {
+				return false, err
+			}
+		}
+		results = append(results, result)
+		return first, nil
 	}
 	if kind == "row" {
 		ranges := make([]span, 0, len(selections))
@@ -136,6 +210,12 @@ func (FragmentFinder) find(expression string, data TabularData) ([]*ResultSet, b
 				ranges = append(ranges, f.rows)
 			}
 		}
+		if err := accountBytes(&remaining, 128, "fragment result"); err != nil {
+			return nil, err
+		}
+		if err := accountFragmentHeader(&remaining, header); err != nil {
+			return nil, err
+		}
 		result, err := (Statement{}).Where(func(row Record) bool {
 			_, ok := slices.BinarySearchFunc(ranges, row.Offset, func(r span, i int) int {
 				if i < r.first {
@@ -147,92 +227,202 @@ func (FragmentFinder) find(expression string, data TabularData) ([]*ResultSet, b
 				return 0
 			})
 			return ok
-		}).Process(data)
-		return []*ResultSet{result}, allValid, err
-	}
-	header, err := data.Header()
-	if err != nil {
-		return nil, false, err
-	}
-	width := len(header)
-	if isSinglePass(data) && (width == 0 || kind == "cell" && len(selections) > 1) {
-		data, err = snapshot(data)
+		}).process(data, header)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-	}
-	if width == 0 {
-		first, err := (tableOps{data}).First()
-		if err != nil {
-			return nil, false, err
+		if _, err := add(result); err != nil {
+			return nil, err
 		}
-		width = first.width()
-	}
-	valid := selections[:0]
-	for _, f := range selections {
-		if f.columns.first >= width {
-			allValid = false
-			continue
+	} else {
+		width := len(header)
+		if isSinglePass(data) && width == 0 {
+			data, err = snapshotWithHeader(data, header, endOfTable)
+			if err != nil {
+				return nil, err
+			}
 		}
-		f.columns.last = min(width-1, f.columns.last)
-		valid = append(valid, f)
-	}
-	if len(valid) == 0 {
-		return empty(), false, nil
-	}
-	if kind == "col" {
-		// Record the next unselected index so overlapping ranges visit each column once.
-		next := make(map[int]int)
-		find := func(i int) int {
-			for next[i] != 0 {
-				j := next[i]
-				if next[j] != 0 {
-					next[i] = next[j]
+		if width == 0 {
+			for row, err := range sourceRecords(data, header) {
+				if err != nil {
+					return nil, err
 				}
-				i = j
-			}
-			return i
-		}
-		var columns []ColumnRef
-		for _, f := range valid {
-			for i := find(f.columns.first); i <= f.columns.last; i = next[i] {
-				columns = append(columns, ColIndex(i))
-				next[i] = find(i + 1)
+				width = row.width()
+				break
 			}
 		}
-		result, err := (Statement{}).Select(columns...).Process(data)
-		return []*ResultSet{result}, allValid, err
+		valid := selections[:0]
+		for _, f := range selections {
+			if f.columns.first >= width {
+				if strict {
+					return empty()
+				}
+				continue
+			}
+			f.columns.last = min(width-1, f.columns.last)
+			valid = append(valid, f)
+		}
+		if kind == "cell" && len(valid) > 1 && isSinglePass(data) {
+			last := endOfTable
+			if first {
+				last = valid[0].rows.last
+				needsReplay := slices.ContainsFunc(valid[1:], func(f fragment) bool {
+					return f.rows.first < valid[0].rows.first
+				})
+				if !needsReplay {
+					valid = valid[:1]
+				}
+			}
+			if len(valid) > 1 {
+				data, err = snapshotWithHeader(data, header, last)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		if kind == "col" && len(valid) > 0 {
+			result, err := columnFragment(data, header, valid, &remaining)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := add(result); err != nil {
+				return nil, err
+			}
+		} else {
+			for _, f := range valid {
+				if first && !isSinglePass(data) {
+					found, err := fragmentRowExists(data, header, f.rows.first)
+					if err != nil {
+						return nil, err
+					}
+					if !found {
+						continue
+					}
+				}
+				result, err := cellFragment(data, header, f, &remaining)
+				if err != nil {
+					return nil, err
+				}
+				if first && !result.singlePass {
+					return []*ResultSet{result}, nil
+				}
+				stop, err := add(result)
+				if err != nil {
+					return nil, err
+				}
+				if stop {
+					break
+				}
+			}
+		}
 	}
-	var results []*ResultSet
-	for _, f := range valid {
-		length := f.rows.last - f.rows.first + 1
-		if f.rows.last == endOfTable {
-			length = -1
-		}
-		count := f.columns.last - f.columns.first + 1
-		if remaining >= 0 {
-			if int64(count) > remaining/32 {
-				return nil, false, limitError("fragment columns")
-			}
-			remaining -= int64(count) * 32
-		}
-		columns := make([]ColumnRef, count)
-		for i := range columns {
-			columns[i] = ColIndex(f.columns.first + i)
-		}
-		result, err := (Statement{}).Offset(f.rows.first).Limit(length).Select(columns...).Process(data)
+	if len(results) == 0 {
+		return empty()
+	}
+	return results, nil
+}
+
+func fragmentRowExists(data TabularData, header []string, index int) (bool, error) {
+	for _, err := range sourceRecords(data, header) {
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
-		results = append(results, result)
+		if index == 0 {
+			return true, nil
+		}
+		index--
 	}
-	return results, allValid, nil
+	return false, nil
+}
+
+func columnFragment(data TabularData, header []string, selections []fragment, remaining *int64) (*ResultSet, error) {
+	if err := accountBytes(remaining, 128, "fragment result"); err != nil {
+		return nil, err
+	}
+	// Record the next unselected index so overlapping ranges visit each column once.
+	next := make(map[int]int)
+	find := func(i int) int {
+		for next[i] != 0 {
+			j := next[i]
+			if next[j] != 0 {
+				next[i] = next[j]
+			}
+			i = j
+		}
+		return i
+	}
+	var columns []ColumnRef
+	for _, f := range selections {
+		for i := find(f.columns.first); i <= f.columns.last; i = next[i] {
+			if err := accountBytes(remaining, 96, "fragment columns"); err != nil {
+				return nil, err
+			}
+			if len(header) > 0 {
+				if err := accountBytes(remaining, int64(len(header[i])), "fragment header"); err != nil {
+					return nil, err
+				}
+			}
+			columns = append(columns, ColIndex(i))
+			next[i] = find(i + 1)
+		}
+	}
+	return (Statement{}).Select(columns...).process(data, header)
+}
+
+func cellFragment(data TabularData, header []string, f fragment, remaining *int64) (*ResultSet, error) {
+	if err := accountBytes(remaining, 128, "fragment result"); err != nil {
+		return nil, err
+	}
+	var names []string
+	if len(header) > 0 {
+		names = header[f.columns.first : f.columns.last+1]
+		if err := accountFragmentHeader(remaining, names); err != nil {
+			return nil, err
+		}
+	}
+	result := newResultSet(names, func(yield func(Record, error) bool) {
+		i := 0
+		for row, err := range sourceRecords(data, header) {
+			if err != nil {
+				yield(Record{}, err)
+				return
+			}
+			index := i
+			i++
+			if index < f.rows.first {
+				continue
+			}
+			count := f.columns.last - f.columns.first + 1
+			part := Record{Offset: row.Offset, Fields: make([]string, count)}
+			if len(header) == 0 {
+				part.columnIndices = make([]int, count)
+			}
+			for j := range count {
+				col := f.columns.first + j
+				if part.columnIndices != nil {
+					part.columnIndices[j] = row.columnIndex(col)
+				}
+				var present bool
+				part.Fields[j], present = row.FieldAt(col)
+				if !present {
+					if part.missing == nil {
+						part.missing = make([]bool, count)
+					}
+					part.missing[j] = true
+				}
+			}
+			if !yield(part, nil) || index == f.rows.last {
+				return
+			}
+		}
+	}, dataLimits(data))
+	result.singlePass = isSinglePass(data)
+	return result, nil
 }
 
 // FindAll implements League CSV FragmentFinder::findAll.
 func (f FragmentFinder) FindAll(expression string, data TabularData) ([]*ResultSet, error) {
-	results, _, err := f.find(expression, data)
-	return results, err
+	return f.find(expression, data, false, false)
 }
 
 // FindFirst implements League CSV FragmentFinder::findFirst, returning nil when no row matches.
@@ -246,33 +436,9 @@ func (f FragmentFinder) FindFirstOrFail(expression string, data TabularData) (*R
 }
 
 func (f FragmentFinder) first(expression string, data TabularData, strict bool) (*ResultSet, error) {
-	results, valid, err := f.find(expression, data)
-	if err != nil {
+	results, err := f.find(expression, data, true, strict)
+	if err != nil || len(results) == 0 {
 		return nil, err
 	}
-	if strict && !valid {
-		return nil, ErrFragmentNotFound
-	}
-	result := results[0]
-	if result.singlePass {
-		result, err = snapshot(result)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var found bool
-	for row, err := range result.Records() {
-		if err != nil {
-			return nil, err
-		}
-		found = row.width() > 0
-		break
-	}
-	if found {
-		return result, nil
-	}
-	if strict {
-		return nil, ErrFragmentNotFound
-	}
-	return nil, nil
+	return results[0], nil
 }

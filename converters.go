@@ -53,8 +53,11 @@ func (c HTMLConverter) Table(class, id string) (HTMLConverter, error) {
 
 func validHTMLAttribute(name string) bool {
 	lower := strings.ToLower(name)
-	return name == "" || validMarkupName(name) && !strings.HasPrefix(lower, "on") &&
-		lower != "style" && lower != "is" && lower != "background"
+	switch lower {
+	case "src", "href", "srcdoc", "action", "formaction", "xlink:href", "style", "is", "background":
+		return false
+	}
+	return name == "" || validMarkupName(name) && !strings.HasPrefix(lower, "on")
 }
 
 // Tr implements League CSV HTMLConverter::tr.
@@ -73,6 +76,12 @@ func (c HTMLConverter) Td(attribute string) (HTMLConverter, error) {
 	}
 	c.cellAttr = attribute
 	return c, nil
+}
+
+// When implements League CSV HTMLConverter::when. For example, pass false
+// to skip the success callback and apply an optional failure callback.
+func (c HTMLConverter) When(condition bool, success func(HTMLConverter) HTMLConverter, failure ...func(HTMLConverter) HTMLConverter) HTMLConverter {
+	return when(c, condition, success, failure)
 }
 
 // Formatter implements League CSV HTMLConverter::formatter.
@@ -224,6 +233,12 @@ func (c XMLConverter) FieldElement(name *string, attribute string) (XMLConverter
 		c.cell = *name
 	}
 	return c, nil
+}
+
+// When implements League CSV XMLConverter::when. For example, pass false
+// to skip the success callback and apply an optional failure callback.
+func (c XMLConverter) When(condition bool, success func(XMLConverter) XMLConverter, failure ...func(XMLConverter) XMLConverter) XMLConverter {
+	return when(c, condition, success, failure)
 }
 
 // Formatter implements League CSV XMLConverter::formatter.

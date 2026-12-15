@@ -57,22 +57,24 @@ Follows [league/csv](https://github.com/thephpleague/csv) 9.31.1 (commit `e12434
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 37 | 31 | 6 | 0 | 118 | 2026-12-15 |
+| full | 37 | 30 | 7 | 0 | 118 | 2026-12-15 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-csv/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
 
 ## Differences from PHP
 
-- Streaming Laravel CSV downloads escape formula triggers after leading ASCII whitespace by default.
-  Use `laravelcsv.WithoutEscapeFormula()` for machine-to-machine streams that need raw cells.
+- Streaming Laravel CSV downloads use doubled quotes and apply strict formula escaping after user formatters.
+  See the tested trigger handling in [CSV security](docs/security.md#spreadsheet-formula-injection). Use `laravelcsv.WithoutEscapeFormula()` for machine-to-machine streams that need raw cells.
 - Compose charset and delimiter filters with Go I/O wrappers.
+- `FindFirst` and `FindFirstOrFail` skip empty cell selections to return the first selection with records.
 - Use `DecodeRecords` to map cells to typed Go structs with `csv` tags and use `InferSchema` for Go field types.
 - Scan database results with `database/sql` and supply Go values to `TypeFormatter` or records to `NewResultSet`.
 - Query regular expressions use Go's RE2-compatible syntax. The parser and query engine enforce
   finite resource limits by default.
-- Charset conversion supports the UTF encodings, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252.
-  Malformed input decodes to the Unicode replacement character.
+- CharsetConverter supports UTF-8, UTF-16, UTF-32, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252.
+  For other PHP mbstring encodings such as SJIS, transcode the stream before passing it to the CSV reader.
+  Malformed input in supported encodings decodes to the Unicode replacement character.
 - The XML converter uses namespace-free names and returns a string. The HTML converter rejects
   configurable attributes that can run scripts or load resources.
 
@@ -89,7 +91,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-csv/blob/main/docs/in
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-63 tests · 118 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+82 tests · 118 PHP fixtures · 8 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

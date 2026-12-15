@@ -2,6 +2,7 @@ package csv
 
 import (
 	"iter"
+	"math"
 	"slices"
 )
 
@@ -10,6 +11,7 @@ type Buffer struct {
 	tableOps
 	header     []string
 	rows       []Record
+	usedBytes  int64
 	next       int
 	limits     Limits
 	formatters []Formatter
@@ -37,11 +39,12 @@ func BufferFrom(data TabularData) (*Buffer, error) {
 		return nil, err
 	}
 	b.limits = dataLimits(data)
-	left := budget(b.limits)
+	left := b.byteLimit()
 	for row, err := range data.Records() {
 		if err != nil {
 			return nil, err
 		}
+		row.Header = nil
 		if err := accountRecord(&left, row); err != nil {
 			return nil, err
 		}
@@ -49,10 +52,10 @@ func BufferFrom(data TabularData) (*Buffer, error) {
 			return nil, limitError("buffered records")
 		}
 		row.Offset = len(b.rows)
-		row.Header = nil
 		b.rows = append(b.rows, row.clone())
 	}
 	b.next = len(b.rows)
+	b.usedBytes = b.byteLimit() - left
 	return b, nil
 }
 
@@ -103,21 +106,31 @@ func (b *Buffer) validate(fields []string) error {
 	return nil
 }
 
+func (b *Buffer) byteLimit() int64 {
+	if b.limits.MaxInputBytes > 0 {
+		return b.limits.MaxInputBytes
+	}
+	return math.MaxInt64
+}
+
+func bufferRecordBytes(row Record) int64 {
+	left := int64(math.MaxInt64)
+	_ = accountRecord(&left, row) // A retained row was already charged on insertion.
+	return math.MaxInt64 - left
+}
+
 // Insert implements League CSV Buffer::insert and applies the batch atomically.
 func (b *Buffer) Insert(records ...[]string) (int, error) {
 	if len(records) == 0 {
 		return 0, &CannotInsertRecordError{Validator: "@buffer_record_validation_on_insert"}
 	}
-	left := budget(b.limits)
-	for _, row := range b.rows {
-		if err := accountRecord(&left, row); err != nil {
-			return 0, err
-		}
-	}
+	left := b.byteLimit() - b.usedBytes
 	next := b.next
-	rows := make([]Record, 0, len(records))
+	var rows []Record
 	for _, fields := range records {
-		fields = slices.Clone(fields)
+		if len(b.formatters) > 0 || len(b.validators) > 0 {
+			fields = slices.Clone(fields)
+		}
 		for _, format := range b.formatters {
 			fields = format(fields)
 		}
@@ -130,68 +143,135 @@ func (b *Buffer) Insert(records ...[]string) (int, error) {
 		if next == int(^uint(0)>>1) {
 			return 0, limitError("record offset")
 		}
-		row := Record{Offset: next, Fields: slices.Clone(fields)}
+		row := Record{Offset: next, Fields: fields}
 		if err := accountRecord(&left, row); err != nil {
 			return 0, err
 		}
+		row.Fields = slices.Clone(fields)
 		rows = append(rows, row)
 		next++
 	}
 	b.rows = append(b.rows, rows...)
 	b.next = next
+	b.usedBytes = b.byteLimit() - left
 	return len(rows), nil
 }
 
 // Update implements League CSV Buffer::update with column references.
 func (b *Buffer) Update(where Predicate, fields map[ColumnRef]string) (int, error) {
-	for col := range fields {
-		if err := col.validate(b.header); err != nil {
+	type edit struct {
+		column ColumnRef
+		value  string
+	}
+	edits := make([]edit, 0, len(fields))
+	for column, value := range fields {
+		if err := column.validate(b.header); err != nil {
 			return 0, err
 		}
+		if len(b.header) > 0 {
+			column = ColIndex(column.at(b.header, len(b.header)))
+		}
+		edits = append(edits, edit{column, value})
 	}
-	left := budget(b.limits)
-	rows := slices.Clone(b.rows)
-	count := 0
-	for i, row := range rows {
+
+	// Set aside the storage of rows being replaced before charging the new
+	// rows. A batch can grow individual rows while shrinking the buffer.
+	left := b.byteLimit() - b.usedBytes
+	var matches []int
+	for i, row := range b.rows {
 		if where(row.clone().withHeader(slices.Clone(b.header))) {
-			updated := row.clone().withHeader(b.header)
-			width := max(len(updated.Fields), len(b.header))
-			for col, value := range fields {
-				index := col.at(b.header, width)
-				if index < 0 || index >= width {
-					return 0, invalid("unknown update column")
-				}
-				updated.Fields[index] = value
-				if index < len(updated.missing) {
-					updated.missing[index] = false
-				}
+			left += bufferRecordBytes(row)
+			matches = append(matches, i)
+		}
+	}
+
+	var updates []Record
+	replacements := make(map[int]string, len(edits))
+	for _, i := range matches {
+		clear(replacements)
+		row := b.rows[i]
+		oldWidth := len(row.Fields)
+		columnCount := max(oldWidth, len(b.header))
+		width, missing := oldWidth, len(row.missing)
+		for _, edit := range edits {
+			index := edit.column.at(b.header, columnCount)
+			if index < 0 || index >= columnCount {
+				return 0, invalid("unknown update column")
 			}
-			if err := b.validate(updated.Fields); err != nil {
+			replacements[index] = edit.value
+			width = max(width, index+1)
+		}
+		if len(b.validators) > 0 {
+			width = columnCount
+		}
+		if width > oldWidth {
+			missing = max(missing, width-1)
+			if _, present := replacements[width-1]; !present {
+				missing = width
+			}
+		}
+
+		available := left
+		if err := accountRecordLayout(&left, width, 0, missing, len(row.columnIndices)); err != nil {
+			return 0, err
+		}
+		for j := range width {
+			value, replaced := replacements[j]
+			if !replaced && j < oldWidth {
+				value = row.Fields[j]
+			}
+			if err := accountBytes(&left, int64(len(value)), "buffered records"); err != nil {
 				return 0, err
 			}
-			updated.Header = nil
-			rows[i] = updated
-			count++
 		}
-		if err := accountRecord(&left, rows[i]); err != nil {
-			return 0, err
+
+		values, absent := make([]string, width), make([]bool, missing)
+		copy(values, row.Fields)
+		copy(absent, row.missing)
+		for j := oldWidth; j < len(absent); j++ {
+			absent[j] = true
 		}
+		for j, value := range replacements {
+			values[j] = value
+			if j < len(absent) {
+				absent[j] = false
+			}
+		}
+		row.Fields, row.missing = values, absent
+		if len(b.validators) > 0 {
+			if err := b.validate(row.Fields); err != nil {
+				return 0, err
+			}
+			// A validator may modify the slice, as on insertion.
+			left = available
+			if err := accountRecord(&left, row); err != nil {
+				return 0, err
+			}
+		}
+		updates = append(updates, row)
 	}
-	b.rows = rows
-	return count, nil
+	for i, index := range matches {
+		b.rows[index] = updates[i]
+	}
+	b.usedBytes = b.byteLimit() - left
+	return len(matches), nil
 }
 
 // Delete implements League CSV Buffer::delete, preserving the offsets of retained records.
 func (b *Buffer) Delete(where Predicate) int {
 	before := len(b.rows)
 	b.rows = slices.DeleteFunc(b.rows, func(row Record) bool {
-		return where(row.clone().withHeader(slices.Clone(b.header)))
+		if !where(row.clone().withHeader(slices.Clone(b.header))) {
+			return false
+		}
+		b.usedBytes -= bufferRecordBytes(row)
+		return true
 	})
 	return before - len(b.rows)
 }
 
 // Truncate implements League CSV Buffer::truncate.
-func (b *Buffer) Truncate() { b.rows, b.next = nil, 0 }
+func (b *Buffer) Truncate() { b.rows, b.next, b.usedBytes = nil, 0, 0 }
 
 // To implements League CSV Buffer::to.
 func (b *Buffer) To(writer *Writer, includeHeader bool) (int64, error) {
@@ -207,7 +287,7 @@ func (b *Buffer) To(writer *Writer, includeHeader bool) (int64, error) {
 		if err != nil {
 			return total, err
 		}
-		n, err := writer.InsertOne(row.Fields)
+		n, err := writer.InsertOne(row.paddedFields())
 		total += int64(n)
 		if err != nil {
 			return total, err

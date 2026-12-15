@@ -24,7 +24,7 @@ app, err := laravel.New(laravel.Options{
 | --- | --- | --- |
 | `Delimiter` | `","` | Field separator |
 | `Enclosure` | `"\""` | Field quote byte |
-| `Escape` | `"\\"` | Escape byte (`""` for pure RFC 4180) |
+| `Escape` | `""` | Double embedded enclosure bytes |
 | `EndOfLine` | `"\n"` | Row terminator |
 | `Quoting` | `csv.QuotingMinimal` | Writer quoting mode |
 | `OutputBOM` | `csv.BOMNone` | Optional leading BOM on streamed downloads |
@@ -44,7 +44,7 @@ Inside route handlers, retrieve the configured service with `laravelcsv.From(r)`
 
 - Validates all options and RFC 6266 download headers before starting the stream.
 - Sets `Content-Type: text/csv`, `Content-Disposition` (with ASCII fallback and `filename*=UTF-8''...` when needed), `Content-Transfer-Encoding: binary`, `Content-Description: File Transfer`, and `X-Content-Type-Options: nosniff`.
-- Enables strict formula escaping by default. Pass `laravelcsv.WithoutEscapeFormula()` for machine-to-machine pipelines that require raw cell values.
+- Applies the [strict formula guard](security.md#spreadsheet-formula-injection) after the producer’s formatters and before validation. Protected streams require an empty escape byte and `QuotingMinimal`, `QuotingAll`, or `QuotingNonNumeric`, and LF or CRLF line endings. The producer uses the configured delimiter and enclosure. Pass `laravelcsv.WithoutEscapeFormula()` for machine-to-machine pipelines that require raw cell values.
 
 Available `StreamOption` overrides:
 
@@ -52,9 +52,11 @@ Available `StreamOption` overrides:
 - `WithOutputBOM`, `WithFlushThreshold`, `WithContentType`
 - `WithEscapeFormula(csv.EscapeFormula)`, `WithoutEscapeFormula()`
 
+The writer buffers one serialized row at a time. Size producer output independently of the parser’s `Limits` settings.
+
 ### `Download` and `DownloadWithContentType`
 
-`Download(filename, src)` streams an existing `ByteSource` (such as a `*csv.Reader` or buffered `*csv.Writer`). Because `Download` streams pre-built bytes verbatim, apply `EscapeFormula` while building the source if the download is intended for spreadsheet users.
+`Download(filename, src)` streams an existing `ByteSource` (such as a `*csv.Reader` or buffered `*csv.Writer`). Because `Download` streams pre-built bytes verbatim, install `SetFormulaGuard` while building the source if the download is intended for spreadsheet users.
 
 ## JSON, XML, and HTML responses
 
@@ -67,7 +69,7 @@ Available `StreamOption` overrides:
 Use `FromUpload` or `StreamFromUpload` with a `*web.Upload` bound from a multipart request:
 
 - `FromUpload(upload, opts...)` validates that `upload` is non-nil and points to a regular file (`O_NONBLOCK|O_CLOEXEC` + `fstat` on Unix), reads it under `Limits.MaxInputBytes`, closes the descriptor, and returns a replayable `*csv.Reader`.
-- `StreamFromUpload(upload, opts...)` validates the file descriptor and returns a single-pass streaming `*csv.Reader` plus an `io.Closer` so multi-megabyte uploads can be processed row by row without buffering the entire file. Always `defer closer.Close()`.
+- `StreamFromUpload(upload, opts...)` validates the file descriptor and returns a single-pass streaming `*csv.Reader` plus an `io.Closer` so multi-megabyte uploads can be processed row by row without buffering the entire file. Always `defer closer.Close()`. The stream enforces limits per field and per record. Set a total multipart body limit at ingress. Resolving a non-zero header offset can buffer earlier records under `MaxInputBytes`.
 
 ## 32-bit build note
 

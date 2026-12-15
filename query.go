@@ -237,8 +237,11 @@ func comparisonTest(op Comparison, reference any, limits Limits) (func(any) bool
 }
 
 func compareValues(a, b any) int {
-	if a == nil && b == nil {
-		return 0
+	if a == nil {
+		return compareNull(b)
+	}
+	if b == nil {
+		return -compareNull(a)
 	}
 	if x, ok := a.(int); ok {
 		if y, ok := b.(int); ok {
@@ -258,6 +261,35 @@ func compareValues(a, b any) int {
 		return cmp.Compare(xf, yf)
 	}
 	return strings.Compare(x, y)
+}
+
+// PHP compares null to strings as an empty string, and to numeric values
+// as false against the operand's boolean value (including negative numbers).
+func compareNull(other any) int {
+	if other == nil {
+		return 0
+	}
+	switch value := reflect.ValueOf(other); value.Kind() {
+	case reflect.String:
+		return strings.Compare("", value.String())
+	case reflect.Bool:
+		if !value.Bool() {
+			return 0
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if value.Int() == 0 {
+			return 0
+		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		if value.Uint() == 0 {
+			return 0
+		}
+	case reflect.Float32, reflect.Float64:
+		if value.Float() == 0 {
+			return 0
+		}
+	}
+	return -1
 }
 
 func scalarString(v any) string {

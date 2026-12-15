@@ -245,16 +245,20 @@ func listFixtureRecords(records iter.Seq2[csv.Record, error]) ([]fixtureObject, 
 
 func fixtureRecord(row csv.Record) fixtureObject {
 	out := fixtureObject{"offset": row.Offset}
-	fields := make([]any, len(row.Fields))
+	width := len(row.Fields)
+	if len(row.Header) > 0 {
+		width = len(row.Header)
+	}
+	fields := make([]any, width)
 	isList := true
-	for i := range row.Fields {
+	for i := range width {
 		key, _ := row.ColumnKey(i)
 		if key != strconv.Itoa(i) {
 			isList = false
 			break
 		}
 	}
-	for i := range row.Fields {
+	for i := range width {
 		if value, ok := row.FieldAt(i); ok {
 			fields[i] = value
 		}

@@ -2,13 +2,16 @@ package csv
 
 import (
 	"bytes"
+	stdcsv "encoding/csv"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"unicode"
 )
 
 func FuzzParseCSV(f *testing.F) {
@@ -140,4 +143,112 @@ func FuzzBOMDetect(f *testing.F) {
 			t.Fatalf("unexpected absent BOM %q", bom)
 		}
 	})
+}
+
+func FuzzSwapDelimiter(f *testing.F) {
+	f.Fuzz(func(t *testing.T, data, pattern string, seed uint64) {
+		if len(pattern) < 2 || len(pattern) > 256 {
+			return
+		}
+		swap, err := NewSwapDelimiter(pattern, ",")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.ReplaceAll(data, pattern, ",")
+		random := rand.New(rand.NewPCG(seed, 0))
+		for _, reader := range []io.Reader{
+			iotest.OneByteReader(strings.NewReader(data)),
+			smallChunkReader{strings.NewReader(data), random},
+		} {
+			got, err := io.ReadAll(swap.NewReader(reader))
+			if err != nil || string(got) != want {
+				t.Fatalf("replacement of %q: got %q, %v, want %q", pattern, got, err, want)
+			}
+		}
+		var out bytes.Buffer
+		writer := swap.NewWriter(&out)
+		reader := smallChunkReader{strings.NewReader(data), random}
+		if _, err := io.Copy(writer, reader); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if want := strings.ReplaceAll(data, ",", pattern); out.String() != want {
+			t.Fatalf("write replacement: got %q, want %q", out.String(), want)
+		}
+	})
+}
+
+type smallChunkReader struct {
+	io.Reader
+	rand *rand.Rand
+}
+
+func (r smallChunkReader) Read(p []byte) (int, error) {
+	return r.Reader.Read(p[:min(len(p), 1+r.rand.IntN(8))])
+}
+
+func FuzzStrictFormulaExport(f *testing.F) {
+	f.Fuzz(func(t *testing.T, a, b, c string, mode uint8) {
+		// encoding/csv normalizes CRLF even inside a quoted field.
+		rows := [][]string{{a, b}, {c, a}, {b}}
+		formula := DefaultStrictEscapeFormula()
+		w := NewBufferWriter()
+		if err := w.SetEscape(""); err != nil {
+			t.Fatal(err)
+		}
+		modes := []Quoting{QuotingMinimal, QuotingAll, QuotingNonNumeric}
+		if err := w.SetQuoting(modes[int(mode)%len(modes)]); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.SetFormulaGuard(formula); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.InsertAll(rows); err != nil {
+			t.Fatal(err)
+		}
+		output, err := w.ToString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := stdcsv.NewReader(strings.NewReader(output))
+		reader.FieldsPerRecord = -1
+		got, err := reader.ReadAll()
+		if err != nil || len(got) != len(rows) {
+			t.Fatalf("read %q: %v (%d rows)", output, err, len(got))
+		}
+		for i, row := range rows {
+			if len(got[i]) != len(row) {
+				t.Fatalf("row %d width = %d, want %d", i, len(got[i]), len(row))
+			}
+			for j, field := range row {
+				want := strings.ReplaceAll(field, "\r\n", "\n")
+				if strictExportNeedsPrefix(field) {
+					want = "'" + want
+				}
+				if got[i][j] != want {
+					t.Fatalf("cell (%d,%d) = %q, want %q", i, j, got[i][j], want)
+				}
+			}
+		}
+	})
+}
+
+// Model the spreadsheet-facing trigger policy independently of EscapeFormula.
+func strictExportNeedsPrefix(field string) bool {
+	if strings.HasPrefix(field, "'") || strings.HasPrefix(field, "\uFEFF") {
+		return true
+	}
+	const triggers = "=+-@\t\r\n\v\f＝＋－＠"
+	trimmed := strings.TrimLeftFunc(field, func(r rune) bool {
+		if strings.ContainsRune(triggers, r) {
+			return false
+		}
+		return unicode.IsSpace(r) || strings.ContainsRune("\uFEFF\u200B\u200C\u200D\u2060", r)
+	})
+	for _, r := range trimmed {
+		return strings.ContainsRune(triggers, r)
+	}
+	return false
 }

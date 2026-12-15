@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Quoting corresponds to the League CSV Quoting enum.
@@ -48,6 +50,8 @@ type Writer struct {
 	bom                   BOM
 	threshold, sinceFlush int
 	formatters            []Formatter
+	formulaGuard          *EscapeFormula
+	rowsWritten           int
 	validators            []namedValidator
 }
 
@@ -63,6 +67,15 @@ func NewBufferWriter() *Writer {
 }
 
 func (w *Writer) configure(d dialect, q Quoting) error {
+	if w.formulaGuard != nil {
+		if err := validateFormulaDialect(d, q); err != nil {
+			return err
+		}
+		if d.delimiter != w.dialect.delimiter || d.enclosure != w.dialect.enclosure {
+			return invalid("formula guard locks the delimiter and enclosure")
+		}
+	}
+
 	if err := d.validate(); err != nil {
 		return err
 	}
@@ -80,6 +93,54 @@ func (w *Writer) configure(d dialect, q Quoting) error {
 		return invalid("unknown quoting mode")
 	}
 	w.dialect, w.quoting = d, q
+	return nil
+}
+
+func validateFormulaDialect(d dialect, q Quoting) error {
+	if d.escape != "" || d.enclosure != "\"" || q != QuotingMinimal && q != QuotingAll && q != QuotingNonNumeric {
+		return invalid("formula guard requires an empty escape, double-quote enclosure, and minimal, all, or non-numeric quoting")
+	}
+	if d.delimiter == d.enclosure || strings.ContainsAny(d.delimiter+d.enclosure, "\x00\r\n") {
+		return invalid("formula guard requires distinct delimiter and enclosure bytes outside line endings")
+	}
+	return nil
+}
+
+func validateFormulaBOM(bom BOM) error {
+	if bom != BOMNone && bom != BOMUTF8 {
+		return invalid("formula guard requires no BOM or a UTF-8 BOM")
+	}
+	return nil
+}
+
+func validateFormulaEndOfLine(eol string) error {
+	if eol != "\n" && eol != "\r\n" {
+		return invalid("formula guard requires LF or CRLF line endings")
+	}
+	return nil
+}
+
+// SetFormulaGuard installs a League CSV EscapeFormula after all AddFormatter
+// callbacks. For example, set the escape to "" and use DefaultStrictEscapeFormula
+// to protect a spreadsheet export. Configure the delimiter and enclosure before
+// installing the guard. Protected rows use LF or CRLF line endings.
+func (w *Writer) SetFormulaGuard(f EscapeFormula) error {
+	if w.formulaGuard != nil {
+		return invalid("formula guard is already installed")
+	}
+	if f.escape() == "" {
+		return invalid("formula guard requires a nonempty prefix")
+	}
+	if err := validateFormulaDialect(w.dialect, w.quoting); err != nil {
+		return err
+	}
+	if err := validateFormulaEndOfLine(w.eol); err != nil {
+		return err
+	}
+	if err := validateFormulaBOM(w.bom); err != nil {
+		return err
+	}
+	w.formulaGuard = &f
 	return nil
 }
 
@@ -117,6 +178,11 @@ func (w *Writer) EndOfLine() string { return w.eol }
 func (w *Writer) SetOutputBOM(bom BOM) error {
 	if !validBOM(bom) {
 		return invalid("unknown BOM")
+	}
+	if w.formulaGuard != nil {
+		if err := validateFormulaBOM(bom); err != nil {
+			return err
+		}
 	}
 	w.bom = bom
 	return nil
@@ -175,9 +241,24 @@ func (w *Writer) InsertOne(fields []string) (int, error) {
 	for _, format := range w.formatters {
 		fields = format(fields)
 	}
+	if w.formulaGuard != nil {
+		fields = w.formulaGuard.EscapeRecord(fields)
+		if w.rowsWritten == 0 && len(fields) == 1 && isSpreadsheetSepDirective(fields[0]) {
+			fields = []string{w.formulaGuard.Escape() + fields[0]}
+		}
+	}
 	for _, validator := range w.validators {
-		if !validator.validate(fields) {
+		input := fields
+		if w.formulaGuard != nil {
+			input = slices.Clone(fields)
+		}
+		if !validator.validate(input) {
 			return 0, &CannotInsertRecordError{Validator: validator.name, Record: fields}
+		}
+	}
+	if w.formulaGuard != nil {
+		if err := validateFormulaEndOfLine(w.eol); err != nil {
+			return 0, err
 		}
 	}
 	if w.out == nil {
@@ -188,7 +269,11 @@ func (w *Writer) InsertOne(fields []string) (int, error) {
 		if i > 0 {
 			row.WriteString(w.dialect.delimiter)
 		}
-		w.writeField(&row, field)
+		if w.formulaGuard != nil && len(fields) == 1 && field == "" {
+			row.WriteString(w.dialect.enclosure + w.dialect.enclosure)
+		} else {
+			w.writeField(&row, field)
+		}
 	}
 	row.WriteString(w.eol)
 	n, err := writeString(w.out, row.String())
@@ -201,7 +286,26 @@ func (w *Writer) InsertOne(fields []string) (int, error) {
 	if err != nil {
 		return n, &CannotInsertRecordError{Record: slices.Clone(fields), Cause: err}
 	}
+	w.rowsWritten++
 	return n, nil
+}
+
+func isSpreadsheetSepDirective(s string) bool {
+	s = strings.TrimPrefix(s, string(BOMUTF8))
+	for s != "" {
+		r, size := utf8.DecodeRuneInString(s)
+		switch r {
+		case '\uFEFF', '\u200B', '\u200C', '\u200D', '\u2060':
+			s = s[size:]
+			continue
+		}
+		if unicode.IsSpace(r) {
+			s = s[size:]
+			continue
+		}
+		break
+	}
+	return len(s) >= 4 && strings.EqualFold(s[:4], "sep=")
 }
 
 // InsertAll implements League CSV Writer::insertAll.
@@ -247,7 +351,8 @@ func (w *Writer) writeField(row *strings.Builder, field string) {
 			return
 		}
 	case QuotingNonNumeric:
-		if !strings.ContainsAny(field, "\x00\t\n\r\v\f") && numericPattern.MatchString(field) {
+		if !strings.ContainsAny(field, "\x00\t\n\r\v\f") && numericPattern.MatchString(field) &&
+			(w.formulaGuard == nil || !strings.Contains(field, d.delimiter) && !strings.Contains(field, d.enclosure)) {
 			row.WriteString(field)
 			return
 		}
@@ -336,29 +441,53 @@ func (c *ColumnConsistency) Validate(fields []string) bool {
 // Count implements League CSV ColumnConsistency::getColumnCount.
 func (c *ColumnConsistency) Count() int { return c.count }
 
+// TypeFormat implements League CSV TypeFormatter with custom boolean and null text.
+// Use NewTypeFormatter("yes", "no", "NULL") to set all three representations.
+type TypeFormat struct{ trueValue, falseValue, nullValue string }
+
+// NewTypeFormatter mirrors League CSV TypeFormatter::__construct. For example,
+// NewTypeFormatter("yes", "no", "NULL").Encode(true) returns "yes".
+func NewTypeFormatter(trueVal, falseVal, nullVal string) TypeFormat {
+	return TypeFormat{trueVal, falseVal, nullVal}
+}
+
 // TypeFormatter implements League CSV TypeFormatter::__invoke for scalar values.
 func TypeFormatter(record []any) ([]string, error) {
+	return NewTypeFormatter("1", "0", "").Format(record)
+}
+
+// Format implements League CSV TypeFormatter::__invoke, applying Encode to each field.
+func (f TypeFormat) Format(record []any) ([]string, error) {
 	out := make([]string, len(record))
 	for i, value := range record {
-		switch v := value.(type) {
-		case nil:
-		case bool:
-			if v {
-				out[i] = "1"
-			} else {
-				out[i] = "0"
-			}
-		case float32, float64:
-			number, err := json.Marshal(v)
-			if err != nil {
-				return nil, invalid("non-finite float")
-			}
-			out[i] = string(number)
-		case string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, fmt.Stringer:
-			out[i] = fmt.Sprint(v)
-		default:
-			return nil, invalid("unsupported record field type")
+		field, err := f.Encode(value)
+		if err != nil {
+			return nil, err
 		}
+		out[i] = field
 	}
 	return out, nil
+}
+
+// Encode formats one League CSV TypeFormatter field, for example nil as the configured null text.
+func (f TypeFormat) Encode(value any) (string, error) {
+	switch v := value.(type) {
+	case nil:
+		return f.nullValue, nil
+	case bool:
+		if v {
+			return f.trueValue, nil
+		}
+		return f.falseValue, nil
+	case float32, float64:
+		number, err := json.Marshal(v)
+		if err != nil {
+			return "", invalid("non-finite float")
+		}
+		return string(number), nil
+	case string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, fmt.Stringer:
+		return fmt.Sprint(v), nil
+	default:
+		return "", invalid("unsupported record field type")
+	}
 }

@@ -14,7 +14,8 @@ import (
 type Record struct {
 	// Offset is the zero-based key in the source.
 	Offset int
-	// Fields contains the field values in column order. Missing fields read as empty strings here.
+	// Fields contains the field values in column order. Use FieldAt to distinguish
+	// missing cells from empty values, including trailing cells omitted from Fields.
 	Fields []string
 	// Header contains the optional column names in column order.
 	Header        []string
@@ -105,22 +106,27 @@ func (r Record) clone() Record {
 }
 
 func (r Record) withHeader(header []string) Record {
-	if len(header) > 0 {
-		if len(r.Fields) > len(header) {
-			r.Fields = r.Fields[:len(header):len(header)]
+	if n := len(header); n > 0 && len(r.Fields) > n {
+		r.Fields = slices.Clip(slices.Clone(r.Fields[:n]))
+		if len(r.missing) > n {
+			r.missing = slices.Clip(slices.Clone(r.missing[:n]))
 		}
-		if len(r.Fields) < len(header) {
-			missing := make([]bool, len(header))
-			copy(missing, r.missing)
-			for i := len(r.Fields); i < len(header); i++ {
-				missing[i] = true
-			}
-			r.Fields = append(r.Fields, make([]string, len(header)-len(r.Fields))...)
-			r.missing = missing
+		if len(r.columnIndices) > n {
+			r.columnIndices = slices.Clip(slices.Clone(r.columnIndices[:n]))
 		}
 	}
 	r.Header = header
 	return r
+}
+
+// paddedFields supplies the full header width to APIs that accept only a slice.
+func (r Record) paddedFields() []string {
+	if len(r.Fields) >= r.width() {
+		return r.Fields
+	}
+	fields := make([]string, r.width())
+	copy(fields, r.Fields)
+	return fields
 }
 
 func validateHeader(header []string) error {
@@ -232,25 +238,41 @@ func accountRecord(remaining *int64, row Record) error {
 	if *remaining < 0 {
 		return nil
 	}
-	// Include slice and string descriptors so empty cells count toward the budget.
-	if *remaining < 64 || int64(len(row.Fields)) > (*remaining-64)/16 {
-		return limitError("buffered records")
+	if err := accountRecordLayout(remaining, len(row.Fields), len(row.Header), len(row.missing), len(row.columnIndices)); err != nil {
+		return err
 	}
-	*remaining -= 64 + int64(len(row.Fields))*16
 	for _, field := range row.Fields {
-		if int64(len(field)) > *remaining {
-			return limitError("buffered records")
+		if err := accountBytes(remaining, int64(len(field)), "buffered records"); err != nil {
+			return err
 		}
-		*remaining -= int64(len(field))
 	}
-	if int64(len(row.Header)) > *remaining/16 {
-		return limitError("buffered records")
+	return nil
+}
+
+// Use the 64-bit descriptor sizes on both architectures.
+func accountRecordLayout(remaining *int64, fields, header, missing, indices int) error {
+	if err := accountBytes(remaining, 104, "buffered records"); err != nil {
+		return err
 	}
-	*remaining -= int64(len(row.Header)) * 16
-	if int64(len(row.columnIndices)) > *remaining/8 {
-		return limitError("buffered records")
+	for _, part := range [...]struct{ count, size int }{{fields, 16}, {header, 16}, {missing, 1}, {indices, 8}} {
+		if *remaining >= 0 {
+			if int64(part.count) > *remaining/int64(part.size) {
+				return limitError("buffered records")
+			}
+			*remaining -= int64(part.count) * int64(part.size)
+		}
 	}
-	*remaining -= int64(len(row.columnIndices)) * 8
+	return nil
+}
+
+func accountBytes(remaining *int64, size int64, resource string) error {
+	if *remaining < 0 {
+		return nil
+	}
+	if size > *remaining {
+		return limitError(resource)
+	}
+	*remaining -= size
 	return nil
 }
 

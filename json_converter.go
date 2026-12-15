@@ -1,8 +1,6 @@
 package csv
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"iter"
@@ -62,30 +60,33 @@ func (c JsonConverter) ChunkSize(size int) (JsonConverter, error) {
 	return c, nil
 }
 
+// When implements League CSV JsonConverter::when. For example, pass false
+// to skip the success callback and apply an optional failure callback.
+func (c JsonConverter) When(condition bool, success func(JsonConverter) JsonConverter, failure ...func(JsonConverter) JsonConverter) JsonConverter {
+	return when(c, condition, success, failure)
+}
+
 // Formatter implements League CSV JsonConverter::formatter.
 func (c JsonConverter) Formatter(fn func(Record) Record) JsonConverter { c.formatter = fn; return c }
 
-func appendJSONString(out *strings.Builder, value string) error {
-	if !utf8.ValidString(value) {
-		return fmt.Errorf("%w: invalid UTF-8 in JSON field", ErrSyntax)
-	}
-	out.WriteByte('"')
+func appendJSONString(out *boundedText, value string) error {
+	out.append("\"")
 	const hex = "0123456789abcdef"
 	escape := func(r rune) {
-		out.WriteString("\\u")
-		out.WriteByte(hex[r>>12])
-		out.WriteByte(hex[r>>8&15])
-		out.WriteByte(hex[r>>4&15])
-		out.WriteByte(hex[r&15])
+		encoded := [6]byte{'\\', 'u', hex[r>>12], hex[r>>8&15], hex[r>>4&15], hex[r&15]}
+		out.append(string(encoded[:]))
 	}
-	for _, r := range value {
+	for len(value) > 0 && out.err == nil {
+		r, size := utf8.DecodeRuneInString(value)
+		if r == utf8.RuneError && size == 1 {
+			return fmt.Errorf("%w: invalid UTF-8 in JSON field", ErrSyntax)
+		}
 		switch r {
 		case '"', '\\', '/':
-			out.WriteByte('\\')
-			out.WriteRune(r)
+			out.append("\\", value[:size])
 		case '\b', '\f', '\n', '\r', '\t':
-			out.WriteByte('\\')
-			out.WriteByte("bfnrt"[strings.IndexRune("\b\f\n\r\t", r)])
+			i := strings.IndexRune("\b\f\n\r\t", r)
+			out.append("\\", "bfnrt"[i:i+1])
 		default:
 			switch {
 			case r < 32 || r >= 128 && r <= 0xffff:
@@ -95,46 +96,55 @@ func appendJSONString(out *strings.Builder, value string) error {
 				escape(hi)
 				escape(lo)
 			default:
-				out.WriteRune(r)
+				out.append(value[:size])
 			}
 		}
+		value = value[size:]
 	}
-	out.WriteByte('"')
-	return nil
+	out.append("\"")
+	return out.err
 }
 
-func jsonRow(row Record, positional, forceObject bool) (string, error) {
+func jsonRow(row Record, positional, forceObject bool, indent string, out *boundedText) error {
 	object := forceObject || len(row.Header) > 0 && !positional
-	start, end := byte('['), byte(']')
+	start, end := "[", "]"
 	if object {
-		start, end = '{', '}'
+		start, end = "{", "}"
 	}
-	var out strings.Builder
-	out.WriteByte(start)
-	for i := range row.width() {
+	out.append(start)
+	for i := 0; i < row.width() && out.err == nil; i++ {
 		if i > 0 {
-			out.WriteByte(',')
+			out.append(",")
+		}
+		if indent != "" {
+			out.append("\n", indent, indent)
 		}
 		if object {
 			key := strconv.Itoa(i)
 			if !positional {
 				key = row.nameAt(i)
 			}
-			if err := appendJSONString(&out, key); err != nil {
-				return "", err
+			if err := appendJSONString(out, key); err != nil {
+				return err
 			}
-			out.WriteByte(':')
+			out.append(":")
+			if indent != "" {
+				out.append(" ")
+			}
 		}
 		if value, ok := row.FieldAt(i); ok {
-			if err := appendJSONString(&out, value); err != nil {
-				return "", err
+			if err := appendJSONString(out, value); err != nil {
+				return err
 			}
 		} else {
-			out.WriteString("null")
+			out.append("null")
 		}
 	}
-	out.WriteByte(end)
-	return out.String(), nil
+	if indent != "" && row.width() > 0 {
+		out.append("\n", indent)
+	}
+	out.append(end)
+	return out.err
 }
 
 // Convert implements League CSV JsonConverter::convert as a sequence of encoded chunks.
@@ -170,54 +180,39 @@ func (c JsonConverter) Convert(data TabularData, header ...string) iter.Seq2[[]b
 			return proceed
 		}
 		emit := func(row Record) bool {
-			encoded, err := jsonRow(row, positional, c.forceObject)
+			out := boundedText{limit: limits.MaxInputBytes}
+			rowIndent := ""
+			if standard {
+				if count > 0 {
+					out.append(",")
+				}
+				if indent != "" {
+					rowIndent = indent
+					out.append("\n", indent)
+				}
+				if c.forceObject {
+					out.append(strconv.Quote(strconv.Itoa(count)), ":")
+					if indent != "" {
+						out.append(" ")
+					}
+				}
+			}
+			if err := jsonRow(row, positional, c.forceObject, rowIndent, &out); err != nil {
+				yield(nil, err)
+				return false
+			}
+			if !standard {
+				out.append("\n")
+			}
+			encoded, err := out.result()
 			if err != nil {
 				yield(nil, err)
 				return false
 			}
-			prefix, suffix := "", "\n"
-			if standard {
-				suffix = ""
-				if c.forceObject {
-					encoded = strconv.Quote(strconv.Itoa(count)) + ":" + encoded
-				}
-				if count > 0 {
-					prefix = ","
-				}
-				if indent != "" {
-					prefix += "\n" + indent
-					var pretty bytes.Buffer
-					if c.forceObject {
-						encoded = "{" + encoded + "}"
-						err = json.Indent(&pretty, []byte(encoded), "", indent)
-						if err == nil {
-							encoded = strings.TrimSuffix(strings.TrimPrefix(pretty.String(), "{\n"+indent), "\n}")
-						}
-					} else {
-						err = json.Indent(&pretty, []byte(encoded), indent, indent)
-						if err == nil {
-							encoded = pretty.String()
-						}
-					}
-					if err != nil {
-						yield(nil, err)
-						return false
-					}
-				}
+			if max := limits.MaxInputBytes; max > 0 && int64(len(encoded)) > max-int64(chunk.Len()) && !flush() {
+				return false
 			}
-			rowBytes := int64(len(prefix)) + int64(len(encoded)) + int64(len(suffix))
-			if max := limits.MaxInputBytes; max > 0 {
-				if rowBytes > max {
-					yield(nil, limitError("JSON row bytes"))
-					return false
-				}
-				if rowBytes > max-int64(chunk.Len()) && !flush() {
-					return false
-				}
-			}
-			chunk.WriteString(prefix)
 			chunk.WriteString(encoded)
-			chunk.WriteString(suffix)
 			count++
 			inChunk++
 			return inChunk < chunkSize || flush()
