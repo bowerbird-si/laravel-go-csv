@@ -40,7 +40,7 @@ func BufferFrom(data TabularData) (*Buffer, error) {
 	}
 	b.limits = dataLimits(data)
 	left := b.byteLimit()
-	for row, err := range data.Records() {
+	for row, err := range sourceRecords(data, header) {
 		if err != nil {
 			return nil, err
 		}
@@ -247,6 +247,7 @@ func (b *Buffer) Update(where Predicate, fields map[ColumnRef]string) (int, erro
 			if err := accountRecord(&left, row); err != nil {
 				return 0, err
 			}
+			row.Fields = slices.Clone(row.Fields)
 		}
 		updates = append(updates, row)
 	}

@@ -100,8 +100,8 @@ func validateFormulaDialect(d dialect, q Quoting) error {
 	if d.escape != "" || d.enclosure != "\"" || q != QuotingMinimal && q != QuotingAll && q != QuotingNonNumeric {
 		return invalid("formula guard requires an empty escape, double-quote enclosure, and minimal, all, or non-numeric quoting")
 	}
-	if d.delimiter == d.enclosure || strings.ContainsAny(d.delimiter+d.enclosure, "\x00\r\n") {
-		return invalid("formula guard requires distinct delimiter and enclosure bytes outside line endings")
+	if d.delimiter == d.enclosure || d.delimiter[0] >= 0x80 || strings.ContainsAny(d.delimiter+d.enclosure, "\x00\r\n") {
+		return invalid("formula guard requires an ASCII delimiter distinct from double quotes and outside line endings")
 	}
 	return nil
 }
@@ -242,9 +242,17 @@ func (w *Writer) InsertOne(fields []string) (int, error) {
 		fields = format(fields)
 	}
 	if w.formulaGuard != nil {
+		for _, field := range fields {
+			if !utf8.ValidString(field) {
+				return 0, &CannotInsertRecordError{Record: slices.Clone(fields), Cause: invalid("formula guard requires valid UTF-8 fields")}
+			}
+		}
 		fields = w.formulaGuard.EscapeRecord(fields)
-		if w.rowsWritten == 0 && len(fields) == 1 && isSpreadsheetSepDirective(fields[0]) {
-			fields = []string{w.formulaGuard.Escape() + fields[0]}
+		if w.rowsWritten == 0 && len(fields) > 0 {
+			if isSpreadsheetSepDirective(fields[0]) || isSpreadsheetSepDirective(w.formatRow(fields)) {
+				fields = slices.Clone(fields)
+				fields[0] = w.formulaGuard.Escape() + fields[0]
+			}
 		}
 	}
 	for _, validator := range w.validators {
@@ -264,19 +272,8 @@ func (w *Writer) InsertOne(fields []string) (int, error) {
 	if w.out == nil {
 		return 0, &CannotInsertRecordError{Record: fields, Cause: ErrUnavailableStream}
 	}
-	var row strings.Builder
-	for i, field := range fields {
-		if i > 0 {
-			row.WriteString(w.dialect.delimiter)
-		}
-		if w.formulaGuard != nil && len(fields) == 1 && field == "" {
-			row.WriteString(w.dialect.enclosure + w.dialect.enclosure)
-		} else {
-			w.writeField(&row, field)
-		}
-	}
-	row.WriteString(w.eol)
-	n, err := writeString(w.out, row.String())
+	encoded := w.formatRow(fields) + w.eol
+	n, err := writeString(w.out, encoded)
 	if err == nil && w.threshold > 0 {
 		w.sinceFlush++
 		if w.sinceFlush >= w.threshold {
@@ -288,6 +285,21 @@ func (w *Writer) InsertOne(fields []string) (int, error) {
 	}
 	w.rowsWritten++
 	return n, nil
+}
+
+func (w *Writer) formatRow(fields []string) string {
+	var row strings.Builder
+	for i, field := range fields {
+		if i > 0 {
+			row.WriteString(w.dialect.delimiter)
+		}
+		if w.formulaGuard != nil && len(fields) == 1 && field == "" {
+			row.WriteString(w.dialect.enclosure + w.dialect.enclosure)
+		} else {
+			w.writeField(&row, field)
+		}
+	}
+	return row.String()
 }
 
 func isSpreadsheetSepDirective(s string) bool {

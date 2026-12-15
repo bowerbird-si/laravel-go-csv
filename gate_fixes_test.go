@@ -468,4 +468,100 @@ func TestFormulaGuardSepDirectiveAndDialectRestrictions(t *testing.T) {
 	if err := w3.SetOutputBOM(BOMUTF16BE); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("UTF-16BE BOM after guard error = %v, want ErrInvalidArgument", err)
 	}
+
+	// Multi-field row whose delimiter forms a sep= directive is neutralized.
+	w4 := NewBufferWriter()
+	_ = w4.SetEscape("")
+	if err := w4.SetFormulaGuard(DefaultStrictEscapeFormula()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w4.InsertOne([]string{"sep=", ""}); err != nil {
+		t.Fatal(err)
+	}
+	out4, err := w4.ToString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out4, "'sep=,") {
+		t.Fatalf("multi-field sep= output = %q, want apostrophe-prefixed", out4)
+	}
+
+	// Raw invalid UTF-8 / non-UTF-8 BOM bytes in guarded fields are rejected.
+	w5 := NewBufferWriter()
+	_ = w5.SetEscape("")
+	if err := w5.SetFormulaGuard(DefaultStrictEscapeFormula()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w5.InsertOne([]string{"\xFF\xFE=1+1"}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("raw UTF-16LE BOM field error = %v, want ErrInvalidArgument", err)
+	}
+	w6 := NewBufferWriter()
+	_ = w6.SetEscape("")
+	_ = w6.SetDelimiter("\x80")
+	if err := w6.SetFormulaGuard(DefaultStrictEscapeFormula()); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("non-ASCII delimiter under guard error = %v, want ErrInvalidArgument", err)
+	}
+}
+
+func TestStreamFailedHeaderLookupPreservesErrorOnOverride(t *testing.T) {
+	reader, err := NewStreamReader(
+		strings.NewReader("a\nb\nc\nd\n"),
+		WithHeaderOffset(10),
+		WithLimits(Limits{MaxInputBytes: 150}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Header(); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("Header() error = %v, want ErrLimitExceeded", err)
+	}
+	for _, err := range reader.Records("renamed") {
+		if !errors.Is(err, ErrLimitExceeded) {
+			t.Fatalf("Records(override) after failed Header() error = %v, want ErrLimitExceeded", err)
+		}
+		return
+	}
+	t.Fatal("Records(override) yielded no error after failed streaming Header()")
+}
+
+func TestHeaderlessCellFindFirstStopsAtSelection(t *testing.T) {
+	input := io.MultiReader(strings.NewReader("first,1\n"), forbiddenFragmentRead{t})
+	source, err := NewStreamReader(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := source.MatchingFirst("cell=1,1;20,1")
+	if err != nil || result == nil {
+		t.Fatalf("MatchingFirst = %v, %v", result, err)
+	}
+	row, err := result.First()
+	if err != nil || !slices.Equal(row.Fields, []string{"first"}) {
+		t.Fatalf("First = %v, %v", row, err)
+	}
+}
+
+func TestBufferUpdateDetachesValidatorSlice(t *testing.T) {
+	buf, err := NewBuffer("name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained []string
+	buf.AddValidator(func(fields []string) bool {
+		retained = fields
+		return true
+	}, "capture")
+	if _, err := buf.Insert([]string{"ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buf.Update(func(Record) bool { return true }, map[ColumnRef]string{ColName("name"): "updated"}); err != nil {
+		t.Fatal(err)
+	}
+	retained[0] = "mutated-outside-budget"
+	row, err := buf.First()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := row.Field("name"); got != "updated" {
+		t.Fatalf("stored field mutated via retained validator slice: got %q, want %q", got, "updated")
+	}
 }

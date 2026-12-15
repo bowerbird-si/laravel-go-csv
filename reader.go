@@ -68,6 +68,7 @@ type Reader struct {
 	header                   []string
 	headerLoaded             bool
 	headerErr                error
+	streamErr                error
 	prefix                   []Record
 	includeEmpty, includeBOM bool
 	outputBOM                BOM
@@ -397,6 +398,9 @@ func (r *Reader) loadHeader() ([]string, error) {
 			return nil, fmt.Errorf("%w: header offset %d does not exist", ErrSyntax, r.headerOffset)
 		}
 		if err != nil {
+			if r.stream != nil {
+				r.streamErr = err
+			}
 			return nil, err
 		}
 		if p.offset == r.headerOffset {
@@ -408,10 +412,12 @@ func (r *Reader) loadHeader() ([]string, error) {
 		}
 		if r.stream != nil {
 			if max := r.limits.MaxInputBytes; max > 0 && p.readBytes > max {
-				return nil, limitError("stream header prefix bytes")
+				r.streamErr = limitError("stream header prefix bytes")
+				return nil, r.streamErr
 			}
 			row := Record{Offset: p.offset, Fields: fields}
 			if err := accountRecord(&remaining, row); err != nil {
+				r.streamErr = err
 				return nil, err
 			}
 			r.prefix = append(r.prefix, row)
@@ -425,6 +431,10 @@ func (r *Reader) records(override []string, useHeader, public bool) iter.Seq2[Re
 		header := override
 		if r.consumed {
 			yield(Record{}, ErrUnavailableStream)
+			return
+		}
+		if r.streamErr != nil {
+			yield(Record{}, r.streamErr)
 			return
 		}
 		if useHeader {

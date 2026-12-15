@@ -237,12 +237,14 @@ func (FragmentFinder) find(expression string, data TabularData, first, strict bo
 	} else {
 		width := len(header)
 		if isSinglePass(data) && width == 0 {
-			data, err = snapshotWithHeader(data, header, endOfTable)
+			var peeked *ResultSet
+			peeked, width, err = peekSinglePassWidth(data, header)
 			if err != nil {
 				return nil, err
 			}
+			data = peeked
 		}
-		if width == 0 {
+		if width == 0 && !isSinglePass(data) {
 			for row, err := range sourceRecords(data, header) {
 				if err != nil {
 					return nil, err
@@ -289,13 +291,19 @@ func (FragmentFinder) find(expression string, data TabularData, first, strict bo
 				return nil, err
 			}
 		} else {
+			knownEOF := false
+			knownCount := 0
 			for _, f := range valid {
 				if first && !isSinglePass(data) {
-					found, err := fragmentRowExists(data, header, f.rows.first)
+					if knownEOF && f.rows.first >= knownCount {
+						continue
+					}
+					found, count, err := fragmentRowExists(data, header, f.rows.first)
 					if err != nil {
 						return nil, err
 					}
 					if !found {
+						knownEOF, knownCount = true, count
 						continue
 					}
 				}
@@ -322,17 +330,57 @@ func (FragmentFinder) find(expression string, data TabularData, first, strict bo
 	return results, nil
 }
 
-func fragmentRowExists(data TabularData, header []string, index int) (bool, error) {
+func peekSinglePassWidth(data TabularData, header []string) (*ResultSet, int, error) {
+	next, stop := iter.Pull2(sourceRecords(data, header))
+	firstRow, err, ok := next()
+	if !ok {
+		stop()
+		empty := newResultSet(header, func(func(Record, error) bool) {}, dataLimits(data))
+		empty.singlePass = true
+		return empty, 0, nil
+	}
+	if err != nil {
+		stop()
+		return nil, 0, err
+	}
+	width := firstRow.width()
+	consumed := false
+	rs := newResultSet(header, func(yield func(Record, error) bool) {
+		if consumed {
+			yield(Record{}, ErrUnavailableStream)
+			return
+		}
+		consumed = true
+		defer stop()
+		if !yield(firstRow, nil) {
+			return
+		}
+		for {
+			row, rowErr, more := next()
+			if !more {
+				return
+			}
+			if !yield(row, rowErr) || rowErr != nil {
+				return
+			}
+		}
+	}, dataLimits(data))
+	rs.singlePass = true
+	return rs, width, nil
+}
+
+func fragmentRowExists(data TabularData, header []string, index int) (bool, int, error) {
+	count := 0
 	for _, err := range sourceRecords(data, header) {
 		if err != nil {
-			return false, err
+			return false, count, err
 		}
-		if index == 0 {
-			return true, nil
+		if count == index {
+			return true, count + 1, nil
 		}
-		index--
+		count++
 	}
-	return false, nil
+	return false, count, nil
 }
 
 func columnFragment(data TabularData, header []string, selections []fragment, remaining *int64) (*ResultSet, error) {

@@ -8,7 +8,7 @@ Choose the constructor that matches how you will traverse the CSV document:
 
 | Constructor | Traversal | Memory | Use when |
 | --- | --- | --- | --- |
-| `NewStreamReader(r, opts...)` | Single-pass | O(1) per record | Large imports, HTTP request bodies, pipes |
+| `NewStreamReader(r, opts...)` | Single-pass | O(1) per record (nonzero `headerOffset` buffers earlier rows up to `MaxInputBytes`) | Large imports, HTTP request bodies, pipes |
 | `NewReaderFromString(s, opts...)` | Replayable | Buffers string | In-memory documents and repeated queries |
 | `NewReaderFromBytes(b, opts...)` | Replayable | Buffers bytes | Small byte slices |
 | `NewReaderFromReader(r, opts...)` | Replayable | Bounded by `Limits.MaxInputBytes` | Streams that need multiple passes or `DelimiterStats` |
