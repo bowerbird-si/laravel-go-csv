@@ -1,0 +1,95 @@
+tagline = "Go port of league/csv: RFC 4180 streaming CSV reader, writer, Statement queries, charsets, and formula escaping."
+lead = "Matches league/csv 9.31.1 and PHP fgetcsv/fputcsv semantics with a stdlib-only core package, bounded default resource limits, BOM and charset conversion, Statement queries, RFC 7111 fragments, HTML/XML/JSON converters, and Laravel for Go streaming downloads and upload parsing. Verified against 118 PHP-generated fixtures."
+install = "go get github.com/bowerbird-si/laravel-go-csv"
+
+[[feature]]
+title = "RFC 4180 and PHP parity"
+text = "Custom streaming parser and writer matching league/csv 9.31.1 across all five quoting modes, custom delimiters and enclosures, empty-record offsets, and 118 PHP-generated fixtures."
+
+[[feature]]
+title = "Formula-injection protection"
+text = "Ships league/csv EscapeFormula for exact PHP parity plus DefaultStrictEscapeFormula for whitespace-prefixed formulas, enabled by default on Laravel CSV streams."
+
+[[feature]]
+title = "Bounded streaming by default"
+text = "NewStreamReader and laravelcsv.StreamFromUpload read one record at a time under DefaultLimits for field size, record size, column count, buffered input, sort size, and regex length."
+
+[[feature]]
+title = "Statement queries and converters"
+text = "Filter with all 16 comparison operators, sort stably on multiple columns, slice and project columns, select RFC 7111 fragments, decode Go structs, and export HTML, XML, JSON, or NDJSON."
+
+[[feature]]
+title = "Stdlib-only core package"
+text = "Import github.com/bowerbird-si/laravel-go-csv in any Go service or CLI with zero third-party dependencies, built-in BOM detection, and UTF/Latin-1/Windows-1252 charset conversion."
+
+[[feature]]
+title = "Laravel for Go v0.3.0 adapter"
+text = "laravelcsv adds package config registration, validated RFC 6266 CSV/JSON/XML streaming downloads with nosniff, HTML responses, and regular-file upload parsing."
+
+[[example]]
+title = "Stream a CSV into typed Go structs"
+text = "Use NewStreamReader and DecodeRecords to process rows one at a time with bounded limits."
+lang = "go"
+code = '''
+reader, err := csv.NewStreamReader(
+	strings.NewReader("course,score\nalgebra,12\ngeometry,9\n"),
+	csv.WithHeaderOffset(0),
+	csv.WithEscape(""),
+)
+if err != nil {
+	return err
+}
+type score struct {
+	Course string `csv:"course"`
+	Score  int    `csv:"score"`
+}
+for entry, err := range csv.DecodeRecords[score](reader) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(entry.Course, entry.Score)
+}
+'''
+
+[[example]]
+title = "Query, sort, and export as NDJSON"
+text = "Compose immutable Statement queries and stream newline-delimited JSON."
+lang = "go"
+code = '''
+stmt := csv.NewStatement().
+	AndWhere(csv.ColName("status"), csv.ComparisonEquals, "active").
+	OrderByDesc(csv.ColName("score")).
+	Offset(0).
+	Limit(10).
+	Select(csv.ColName("name"), csv.ColName("score"))
+
+result, err := stmt.Process(reader)
+if err != nil {
+	return err
+}
+ndjson, err := (csv.JsonConverter{}).Format(csv.JsonFormatNdJson).Encode(result)
+'''
+
+[[example]]
+title = "Stream a formula-safe download in Laravel for Go"
+text = "laravelcsv.StreamDownload applies strict formula escaping and validates RFC 6266 headers by default."
+lang = "go"
+code = '''
+route.Get("/reports/members.csv", func(r *web.Request) *web.Response {
+	res, err := laravelcsv.From(r).StreamDownload(
+		"members.csv",
+		func(w *csv.Writer) error {
+			if _, err := w.InsertOne([]string{"name", "note"}); err != nil {
+				return err
+			}
+			_, err := w.InsertOne([]string{"Jane Van Placeholder", "=SUM(A1:A2)"})
+			return err
+		},
+		laravelcsv.WithOutputBOM(csv.BOMUTF8),
+	)
+	if err != nil {
+		return web.Text("export error").WithStatus(http.StatusInternalServerError)
+	}
+	return res
+})
+'''

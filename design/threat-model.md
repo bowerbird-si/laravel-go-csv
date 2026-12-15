@@ -36,14 +36,14 @@ Adversaries:
 | HTTP header injection or path separators in download filenames | `DownloadHeaders` rejects empty `contentType`, any `\r`, `\n`, or `\x00` in `contentType` or `filename`, and `/` or `\` in `filename`. It produces RFC 6266 `Content-Disposition` with an ASCII fallback and lowercase percent-encoded `filename*=UTF-8''...`. `laravelcsv` additionally sets `X-Content-Type-Options: nosniff`. | `headers.go`, `laravelcsv/response.go` |
 | ReDoS or huge regex memory consumption in `Statement` queries | `ComparisonRegexp` and `ComparisonNotRegexp` use Go's stdlib `regexp` (RE2, linear-time O(n), no catastrophic backtracking) and reject patterns exceeding `Limits.MaxRegexLength` (default 4096 bytes) or invalid regex syntax. | `query.go` |
 | Integer overflow or huge slice allocation in RFC 7111 `FragmentFinder` | `FragmentFinder` parses 1-based positions strictly with overflow checks, clamps column ranges to the actual column count (`nbColumns`), and rejects invalid ranges without allocating unbounded slices. | `fragment.go` |
-| XSS or XML injection in `HTMLConverter` / `XMLConverter` | All text content and attribute values are escaped using HTML/XML escaping; table `id` rejects whitespace; HTML/XML element and attribute names are validated against strict XML Name grammar before emission. | `converters.go` |
+| XSS or XML injection in `HTMLConverter` / `XMLConverter` | All text content and attribute values are escaped using HTML/XML escaping; table `id` rejects whitespace; HTML/XML element and attribute names are validated against strict XML Name grammar before emission; `HTMLConverter.Tr` and `HTMLConverter.Td` additionally reject attributes that can run scripts or load resources (`on*`, `style`, `src`, `href`, etc.). | `converters.go` |
 | Malformed multibyte sequences or split runes in `CharsetConverter` | `CharsetConverter` handles UTF-8, UTF-16BE/LE, UTF-32BE/LE, ASCII, ISO-8859-1, ISO-8859-15, and Windows-1252 in pure Go stdlib with bounded chunk tail buffering and deterministic replacement on invalid bytes, without panicking on truncated input. | `charset.go` |
 | Parser crashes or infinite loops on adversarial CSV, BOM, fragment, or header inputs | Native Go fuzz targets cover CSV record parsing (RFC 4180 and escape modes), `EscapeFormula` round-trip invariants, `CharsetConverter` transcoding, `FragmentFinder` expression parsing, `DownloadHeaders`, and `BOM` detection with committed seed corpora. | `fuzz_test.go`, `testdata/fuzz/` |
 
 ## Assumptions
 
 - Attach `DefaultStrictEscapeFormula` to a core writer for spreadsheet exports. The Laravel adapter applies it to `StreamDownload` automatically. Machine-to-machine callers can use `WithoutEscapeFormula()` to retain raw cells. A direct `Download` streams the source bytes, so escape untrusted cells when building its source.
-- Applications calling `NewReaderFromPath` or `NewWriterToPath` are responsible for path authorization (never passing untrusted user paths directly without allowlisting).
+- Applications calling `NewReaderFromPath` are responsible for path authorization (never passing untrusted user paths directly without allowlisting).
 - `Statement` queries using user-supplied column names or values still rely on application-level authorization for which columns/rows a caller is permitted to read.
 
 ## Pre-release verification

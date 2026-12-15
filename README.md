@@ -89,7 +89,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-csv/blob/main/docs/in
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-61 tests · 118 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
+63 tests · 118 PHP fixtures · 6 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
