@@ -37,6 +37,10 @@ type JsonConverter struct {
 // Format implements League CSV JsonConverter::format.
 func (c JsonConverter) Format(format JsonFormat) JsonConverter { c.format = format; return c }
 
+// OutputFormat returns the League CSV JsonFormat selected by [JsonConverter.Format].
+// For example, a zero-value converter returns [JsonFormatStandard].
+func (c JsonConverter) OutputFormat() JsonFormat { return c.format }
+
 // PrettyPrint implements League CSV JsonConverter::withPrettyPrint.
 func (c JsonConverter) PrettyPrint(indentSize int) (JsonConverter, error) {
 	if indentSize < 1 {

@@ -241,6 +241,16 @@ func (w xmlText) Write(data []byte) (int, error) {
 
 // Convert implements League CSV XMLConverter::convert, returning an XML document.
 func (c XMLConverter) Convert(data TabularData) (string, error) {
+	return c.convert(data, false)
+}
+
+// ConvertFormatted implements League CSV XMLConverter::convert with formatOutput
+// enabled. For example, each field element appears on its own indented line.
+func (c XMLConverter) ConvertFormatted(data TabularData) (string, error) {
+	return c.convert(data, true)
+}
+
+func (c XMLConverter) convert(data TabularData, formatOutput bool) (string, error) {
 	if c.headerNames {
 		header, err := data.Header()
 		if err != nil {
@@ -273,6 +283,11 @@ func (c XMLConverter) Convert(data TabularData) (string, error) {
 			b.append("\"")
 		}
 	}
+	line := func(indent string) {
+		if formatOutput {
+			b.append("\n", indent)
+		}
+	}
 	b.append(xml.Header, "<", root)
 	started := false
 	for row, err := range data.Records() {
@@ -286,6 +301,7 @@ func (c XMLConverter) Convert(data TabularData) (string, error) {
 		if c.format != nil {
 			row = c.format(row)
 		}
+		line("  ")
 		b.append("<", rowTag)
 		attr(c.rowAttr, strconv.Itoa(row.Offset))
 		if row.width() == 0 {
@@ -300,6 +316,7 @@ func (c XMLConverter) Convert(data TabularData) (string, error) {
 						return "", fmt.Errorf("%w: invalid XML column name %q", ErrInvalidArgument, name)
 					}
 				}
+				line("    ")
 				b.append("<", name)
 				attr(c.cellAttr, row.nameAt(i))
 				value, _ := row.FieldAt(i)
@@ -314,6 +331,7 @@ func (c XMLConverter) Convert(data TabularData) (string, error) {
 					return "", b.err
 				}
 			}
+			line("  ")
 			b.append("</", rowTag, ">")
 		}
 		if b.err != nil {
@@ -321,6 +339,7 @@ func (c XMLConverter) Convert(data TabularData) (string, error) {
 		}
 	}
 	if started {
+		line("")
 		b.append("</", root, ">\n")
 	} else {
 		b.append("/>\n")
