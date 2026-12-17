@@ -23,7 +23,7 @@ title = "Stdlib-only core package"
 text = "Import github.com/bowerbird-si/laravel-go-csv in any Go service or CLI with zero third-party dependencies, built-in BOM detection, and UTF/Latin-1/Windows-1252 charset conversion."
 
 [[feature]]
-title = "Laravel for Go v0.3.0 adapter"
+title = "Laravel for Go v0.4.0 adapter"
 text = "laravelcsv adds package config registration, validated RFC 6266 CSV/JSON/XML streaming downloads with nosniff, HTML responses, and regular-file upload parsing."
 
 [[example]]
