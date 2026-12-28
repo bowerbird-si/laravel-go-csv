@@ -41,6 +41,6 @@ Diagnose common sentinel errors, streaming pitfalls, encoding mismatches, and sp
 
 ### `GOARCH=386` fails to compile `laravelcsv`
 
-**Cause:** `laravelcsv` imports `go.laravel.com v0.3.0`, whose `pagination` package overflows 32-bit `int`.
+**Cause:** `laravelcsv` imports `go.laravel.com v0.7.0`, whose `pagination` package overflows 32-bit `int`.
 
 **Fix:** Import only the root `github.com/bowerbird-si/laravel-go-csv` package on 32-bit targets; it uses only the Go standard library and passes `GOARCH=386` tests.

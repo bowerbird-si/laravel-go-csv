@@ -5,7 +5,7 @@ Install `laravel-go-csv`, parse a streaming CSV document into typed Go structs, 
 ## Prerequisites
 
 - Go 1.27 or newer
-- For HTTP downloads and multipart uploads: Laravel for Go `v0.3.0` (`go.laravel.com`)
+- For HTTP downloads and multipart uploads: Laravel for Go `v0.7.0` (`go.laravel.com`)
 
 The root `csv` package uses only the Go standard library, so you can import it from any Go service, CLI, or worker without pulling in framework dependencies.
 

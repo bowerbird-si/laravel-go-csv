@@ -1,6 +1,6 @@
 # Laravel integration
 
-Integrate `laravel-go-csv` with Laravel for Go `v0.3.0` for application-wide CSV defaults, formula-safe streaming downloads, JSON/XML/HTML exports, and bounded multipart upload parsing.
+Integrate `laravel-go-csv` with Laravel for Go `v0.7.0` for application-wide CSV defaults, formula-safe streaming downloads, JSON/XML/HTML exports, and bounded multipart upload parsing.
 
 ## Package registration and configuration
 
@@ -73,4 +73,4 @@ Use `FromUpload` or `StreamFromUpload` with a `*web.Upload` bound from a multipa
 
 ## 32-bit build note
 
-The root `csv` package builds and tests cleanly on `GOARCH=386`. The `laravelcsv` adapter imports `go.laravel.com v0.3.0`, whose `pagination` subpackage overflows 32-bit `int`, so `laravelcsv` targets 64-bit platforms.
+The root `csv` package builds and tests cleanly on `GOARCH=386`. The `laravelcsv` adapter imports `go.laravel.com v0.7.0`, whose `pagination` subpackage overflows 32-bit `int`, so `laravelcsv` targets 64-bit platforms.
