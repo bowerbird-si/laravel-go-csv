@@ -6,6 +6,14 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The exported Version constant now matches the module release. A test compares it with the latest release entry.
+
+### Migration from 0.3
+
+The expression csv.Version previously returned "0.1.0" and now returns "0.4.0". Update any snapshots that include the version. The value remains a string constant.
+
 ## [0.3.0] - 2026-12-28
 
 Requires `go.laravel.com` v0.7.0 (was v0.4.0).
